@@ -4,11 +4,9 @@
 
 export interface Env {
   CACHE: KVNamespace;
-  RATE_LIMIT: KVNamespace;
+  /** Workers Rate Limiting binding; optional so a config without it fails open. */
+  RATE_LIMITER?: RateLimit;
   CACHE_TTL: string;
-  GLOBAL_RATE_LIMIT: string;
-  SECTION_RATE_LIMIT: string;
-  RATE_LIMIT_WINDOW: string;
   LOG_LEVEL: string;
 }
 
@@ -23,11 +21,6 @@ export interface EdCodeSection {
 export interface CacheEntry extends EdCodeSection {
   cachedAt: number;
   ttl: number;
-}
-
-export interface RateLimitEntry {
-  count: number;
-  windowStart: number;
 }
 
 export interface MCPRequest {

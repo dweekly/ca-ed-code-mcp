@@ -4,7 +4,27 @@
 
 import { Env, MCPRequest } from './types';
 import { MCPServer } from './mcp-server';
-import { RateLimiter } from './rate-limiter';
+
+/**
+ * One structured line per request so Workers Logs can answer "who is calling
+ * and for what". Invocation logs already carry headers and request.cf; this adds
+ * the MCP-level fields that live in the request body.
+ */
+function logRequest(request: Request, ip: string, fields: Record<string, unknown>): void {
+  const cf = (request.cf ?? {}) as Record<string, unknown>;
+  console.log(JSON.stringify({
+    evt: 'mcp_request',
+    ip,
+    asn: cf.asn,
+    asOrg: cf.asOrganization,
+    country: cf.country,
+    colo: cf.colo,
+    ua: request.headers.get('User-Agent'),
+    referer: request.headers.get('Referer'),
+    httpMethod: request.method,
+    ...fields
+  }));
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -25,26 +45,25 @@ export default {
                 request.headers.get('X-Forwarded-For') || 
                 'unknown';
 
-    // Initialize rate limiter
-    const rateLimiter = new RateLimiter(env);
-    
-    // Check global rate limit
-    const rateLimitResult = await rateLimiter.checkLimit(ip);
-    
-    // Add rate limit headers
+    // Per-IP rate limit via the Workers Rate Limiting binding. It keeps its
+    // counters in memory at the edge, so it costs no KV writes. Fails open if
+    // the binding is missing.
+    const limited = env.RATE_LIMITER
+      ? !(await env.RATE_LIMITER.limit({ key: ip })).success
+      : false;
+
     const headers = new Headers({
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
-      'X-RateLimit-Limit': rateLimitResult.limit.toString(),
-      'X-RateLimit-Remaining': rateLimitResult.remaining.toString(),
-      'X-RateLimit-Reset': rateLimitResult.reset.toString(),
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Accept'
     });
 
-    if (!rateLimitResult.allowed) {
+    if (limited) {
+      logRequest(request, ip, { limited: true });
+      headers.set('Retry-After', '60');
       return new Response('Rate limit exceeded', {
         status: 429,
         headers
@@ -67,37 +86,24 @@ export default {
         // Parse the request
         const mcpRequest: MCPRequest = JSON.parse(body);
         
-        // Check section-specific rate limit if applicable
-        if (mcpRequest.method === 'tools/call' && 
-            mcpRequest.params?.name === 'fetch_ed_code' &&
-            mcpRequest.params?.arguments?.section) {
-          const sectionLimit = await rateLimiter.checkLimit(
-            ip, 
-            mcpRequest.params.arguments.section
-          );
-          
-          if (!sectionLimit.allowed) {
-            const errorResponse = {
-              jsonrpc: '2.0' as const,
-              id: mcpRequest.id,
-              error: {
-                code: -32000,
-                message: 'Rate limit exceeded for this section'
-              }
-            };
-            
-            return new Response(MCPServer.formatSSE(errorResponse), { headers });
-          }
-        }
-        
         // Handle the request
         const response = await mcpServer.handleRequest(mcpRequest);
-        
+
+        logRequest(request, ip, {
+          mcpMethod: mcpRequest.method,
+          tool: mcpRequest.params?.name,
+          section: mcpRequest.params?.arguments?.section,
+          client: mcpRequest.params?.clientInfo,
+          cache: mcpServer.lastCache,
+          error: response.error?.code ?? (response.result?.isError ? 'tool_error' : undefined)
+        });
+
         // Return SSE response
         return new Response(MCPServer.formatSSE(response), { headers });
         
       } catch (error) {
         console.error('Request processing error:', error);
+        logRequest(request, ip, { error: 'parse_error' });
         const errorResponse = {
           jsonrpc: '2.0' as const,
           id: 'error',
@@ -111,6 +117,7 @@ export default {
     }
 
     // For GET requests or establishing SSE connection
+    logRequest(request, ip, {});
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();

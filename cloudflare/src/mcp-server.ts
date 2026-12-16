@@ -8,6 +8,8 @@ import { Cache } from './cache';
 
 export class MCPServer {
   private cache: Cache;
+  /** Whether the last fetch_ed_code call was served from cache; for request logging. */
+  lastCache?: 'hit' | 'miss';
 
   constructor(env: Env) {
     this.cache = new Cache(env);
@@ -88,7 +90,7 @@ export class MCPServer {
   /**
    * Handle tools/call request
    */
-  private async handleToolCall(request: MCPRequest): MCPResponse {
+  private async handleToolCall(request: MCPRequest): Promise<MCPResponse> {
     const { name, arguments: args } = request.params || {};
 
     if (name !== 'fetch_ed_code') {
@@ -109,6 +111,7 @@ export class MCPServer {
     try {
       // Check cache first
       let result = await this.cache.get(section);
+      this.lastCache = result ? 'hit' : 'miss';
       
       if (!result) {
         // Fetch from website

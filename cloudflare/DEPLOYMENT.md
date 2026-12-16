@@ -61,10 +61,13 @@ wrangler kv key list --namespace-id=add58a5e70c24941be51e8ad72fc66dc
 wrangler kv get "edc:15278" --namespace-id=add58a5e70c24941be51e8ad72fc66dc
 ```
 
-### Monitor Rate Limits
+### See Who Is Calling
+Workers Logs is enabled (`[observability]` in `wrangler.toml`). Each request writes one
+`mcp_request` JSON line with the caller's IP, ASN, country, user agent, MCP method, tool,
+section and client name. Query it in the dashboard under the Worker's Logs tab
+(filter `evt = "mcp_request"`), or watch live:
 ```bash
-# Check rate limit keys
-wrangler kv key list --namespace-id=1403c2115247468ca97c9fda0aaa38c0 --prefix="rl:"
+wrangler tail ca-ed-code-mcp --format=json
 ```
 
 ## Performance Metrics
@@ -75,9 +78,11 @@ wrangler kv key list --namespace-id=1403c2115247468ca97c9fda0aaa38c0 --prefix="r
 
 ## Rate Limits
 
-- **Global**: 1000 requests/minute per IP
-- **Per Section**: 10 requests/minute per section per IP
-- **Window**: 60 seconds sliding window
+- **Per IP**: 60 requests/minute, enforced by the Workers Rate Limiting binding
+  (`[[ratelimits]]` in `wrangler.toml`). Counters are approximate and kept per Cloudflare
+  location. Over the limit returns HTTP 429 with `Retry-After: 60`.
+- The limiter uses no KV. The earlier KV-based limiter spent three KV writes per tool call
+  and exhausted the account's free daily KV write quota on 2026-12-15.
 
 ## Next Steps
 
