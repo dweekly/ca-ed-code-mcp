@@ -48,13 +48,13 @@ cp wrangler.toml.example wrangler.toml
 wrangler login
 ```
 
-3. Create KV namespaces:
+3. Create the KV namespace used for caching:
 ```bash
 wrangler kv namespace create CACHE
-wrangler kv namespace create RATE_LIMIT
 ```
 
-4. Update `wrangler.toml` with the KV namespace IDs from the output above.
+4. Update `wrangler.toml` with the KV namespace ID from the output above. Rate limiting uses the
+   `[[ratelimits]]` binding already in `wrangler.toml.example` and needs no setup.
 
 ⚠️ **Important**: Never commit `wrangler.toml` with real IDs to git!
 
@@ -91,9 +91,6 @@ https://ca-ed-code-mcp.{your-subdomain}.workers.dev/sse
 Environment variables in `wrangler.toml`:
 
 - `CACHE_TTL`: Cache time-to-live in seconds (default: 86400)
-- `GLOBAL_RATE_LIMIT`: Requests per minute per IP (default: 1000)
-- `SECTION_RATE_LIMIT`: Requests per minute per section per IP (default: 10)
-- `RATE_LIMIT_WINDOW`: Rate limit window in seconds (default: 60)
 - `LOG_LEVEL`: Logging level (default: info)
 
 ## Usage with Claude Desktop

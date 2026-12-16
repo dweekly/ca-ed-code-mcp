@@ -52,7 +52,6 @@ If you prefer to configure manually:
 2. Create KV namespaces:
    ```bash
    wrangler kv namespace create CACHE
-   wrangler kv namespace create RATE_LIMIT
    ```
 
 3. Update `wrangler.toml` with the IDs from step 2
@@ -101,7 +100,6 @@ For GitHub Actions deployment:
    - `CLOUDFLARE_API_TOKEN`
    - `CLOUDFLARE_ACCOUNT_ID`
    - `CACHE_KV_ID`
-   - `RATE_LIMIT_KV_ID`
 
 2. Use in workflow:
    ```yaml

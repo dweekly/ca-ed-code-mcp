@@ -38,7 +38,7 @@ fi
 
 # Create KV namespaces
 echo ""
-echo "🗄️  Creating KV namespaces..."
+echo "🗄️  Creating KV namespace..."
 echo ""
 
 # Function to extract KV namespace ID from wrangler output
@@ -60,26 +60,12 @@ fi
 
 echo "✅ Created CACHE namespace with ID: $CACHE_ID"
 
-# Create RATE_LIMIT namespace
-echo "Creating RATE_LIMIT namespace..."
-RATE_LIMIT_OUTPUT=$(wrangler kv namespace create RATE_LIMIT 2>&1)
-RATE_LIMIT_ID=$(extract_kv_id "$RATE_LIMIT_OUTPUT")
-
-if [ -z "$RATE_LIMIT_ID" ]; then
-    echo "❌ Failed to create RATE_LIMIT namespace"
-    echo "Output: $RATE_LIMIT_OUTPUT"
-    exit 1
-fi
-
-echo "✅ Created RATE_LIMIT namespace with ID: $RATE_LIMIT_ID"
-
 # Save namespace IDs to a JSON file (git-ignored)
 echo ""
 echo "💾 Saving namespace IDs..."
 cat > kv-namespaces.json << EOF
 {
   "cache_id": "$CACHE_ID",
-  "rate_limit_id": "$RATE_LIMIT_ID",
   "created_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 }
 EOF
@@ -101,15 +87,22 @@ compatibility_date = "2024-01-01"
 binding = "CACHE"
 id = "$CACHE_ID"
 
-[[kv_namespaces]]
-binding = "RATE_LIMIT"
-id = "$RATE_LIMIT_ID"
+# Per-IP rate limit. Counters live in memory at each Cloudflare location, so this
+# uses no KV writes. period must be 10 or 60 seconds. Needs Wrangler 4.36+.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+# Workers Logs: keeps request metadata plus the mcp_request line from src/index.ts.
+[observability]
+enabled = true
 
 [vars]
 CACHE_TTL = "86400"
-GLOBAL_RATE_LIMIT = "1000"
-SECTION_RATE_LIMIT = "10"
-RATE_LIMIT_WINDOW = "60"
 LOG_LEVEL = "info"
 
 # Development environment
@@ -132,7 +125,7 @@ echo "🎉 Setup complete!"
 echo ""
 echo "📋 Summary:"
 echo "  - CACHE namespace ID: $CACHE_ID"
-echo "  - RATE_LIMIT namespace ID: $RATE_LIMIT_ID"
+echo "  - Rate limiting: 60 requests/minute per IP (rate limiting binding, no KV)"
 echo "  - Configuration saved to: wrangler.toml (git-ignored)"
 echo "  - Namespace IDs backed up to: kv-namespaces.json (git-ignored)"
 echo ""
