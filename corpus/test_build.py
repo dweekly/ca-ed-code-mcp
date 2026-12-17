@@ -171,7 +171,7 @@ class GoodBuild(BuildCase):
         archive.section("EDC150.1", "150.", caml("<p>x</p>"), path="2", order=1)
         # Not placed under any heading that exists: listed after everything else.
         archive.section("EDC7.1", "7.", caml("<p>x</p>"), path="9.9", order=1)
-        meta = self.run_build(archive)
+        meta = self.run_build(archive, min_placed_fraction=0.8)
         self.assertEqual(self.read("edc/index.json")["sections"],
                          ["14002", "14002.05", "14002.1", "14002.9", "14002.10", "150", "7"])
         self.assertEqual(meta["codes"]["EDC"]["versions_without_heading"], 1)
@@ -265,7 +265,13 @@ class Refusals(BuildCase):
         archive = Archive()
         archive.node("1", 1, 1, "TITLE 1. GENERAL PROVISIONS [1. - 400.]")
         archive.section("EDC1.19761010", "1.", caml("<p>x</p>"), path="9.9")
-        self.assert_refused(archive, "places no section under any heading")
+        self.assert_refused(archive, "places only 0 of 1 sections")
+
+    def test_table_of_contents_that_places_too_few_sections(self):
+        archive = good_archive()
+        for number in range(1000, 1010):
+            archive.section(f"EDC{number}.1", f"{number}.", caml("<p>x</p>"), path="9.9")
+        self.assert_refused(archive, "places only 2 of 12 sections")
 
     def test_code_missing_from_archive(self):
         archive = good_archive()
@@ -449,6 +455,8 @@ class TextTiming(unittest.TestCase):
             "purposes in the annual Budget Act.",
             "(f) This part shall not be implemented by the system unless specifically "
             "authorized by a statute.",
+            "(d) The Superintendent shall implement this section only in fiscal years in "
+            "which sufficient funds have been appropriated.",
         ):
             self.assertTrue(build.text_states_timing(text), text)
 
@@ -464,8 +472,25 @@ class TextTiming(unittest.TestCase):
 class DeployGuard(BuildCase):
     def test_complete_build_passes(self):
         self.run_build(good_archive())
-        self.assertEqual(check_built.problems(self.out), [])
-        self.assertEqual(check_built.main([self.out]), 0)
+        self.assertEqual(check_built.problems(self.out, min_sections={}), [])
+
+    def test_too_few_sections_for_the_code_is_refused(self):
+        # The default floor is the real Education Code's, far above this two-section build.
+        self.run_build(good_archive())
+        self.assertIn("2 sections is fewer than the 10000 a complete build has",
+                      check_built.problems(self.out)[0])
+        self.assertEqual(check_built.main([self.out]), 1)
+
+    def test_contents_cut_short_is_refused_even_when_the_build_allows_for_it(self):
+        archive = good_archive()
+        for number in range(1000, 1004):
+            archive.section(f"EDC{number}.1", f"{number}.", caml("<p>x</p>"), path="9.9")
+        # The damaged build counts its own unplaced sections, so that allowance alone
+        # would let this through.
+        meta = self.run_build(archive, min_placed_fraction=0)
+        self.assertEqual(meta["codes"]["EDC"]["versions_without_heading"], 4)
+        self.assertIn("toc.json places only 2 of 6 sections",
+                      check_built.problems(self.out, min_sections={})[0])
 
     def test_checkout_without_a_build_is_refused(self):
         os.makedirs(self.out)
@@ -476,12 +501,13 @@ class DeployGuard(BuildCase):
     def test_missing_section_file_is_refused(self):
         self.run_build(good_archive())
         os.remove(os.path.join(self.out, "edc", "313.json"))
-        self.assertIn("1 section files do not match index.json", check_built.problems(self.out)[0])
+        self.assertIn("1 section files do not match index.json",
+                      check_built.problems(self.out, min_sections={})[0])
 
     def test_missing_table_of_contents_is_refused(self):
         self.run_build(good_archive())
         os.remove(os.path.join(self.out, "edc", "toc.json"))
-        self.assertIn("toc.json is missing", check_built.problems(self.out)[0])
+        self.assertIn("toc.json is missing", check_built.problems(self.out, min_sections={})[0])
 
     def test_table_of_contents_that_places_no_sections_is_refused(self):
         self.run_build(good_archive())
@@ -491,7 +517,8 @@ class DeployGuard(BuildCase):
             node["sections"] = []
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(toc, handle)
-        self.assertIn("places 0 of 2 sections", check_built.problems(self.out)[0])
+        self.assertIn("places only 0 of 2 sections",
+                      check_built.problems(self.out, min_sections={})[0])
 
     def test_table_of_contents_naming_a_section_with_no_file_is_refused(self):
         self.run_build(good_archive())
@@ -501,7 +528,7 @@ class DeployGuard(BuildCase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(toc, handle)
         self.assertIn("toc.json names 1 sections that have no file",
-                      check_built.problems(self.out)[0])
+                      check_built.problems(self.out, min_sections={})[0])
 
     def test_publish_record(self):
         meta = self.run_build(good_archive(), headers={"etag": '"abc"', "last_modified": "x"},
@@ -511,7 +538,7 @@ class DeployGuard(BuildCase):
             self.assertEqual(record_publish.main([os.path.join(self.out, "meta.json"), log]), 0)
         with open(log, encoding="utf-8") as handle:
             lines = [json.loads(line) for line in handle]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 1, "the same publish is recorded once")
         self.assertEqual(lines[0], {
             "published_at": "2026-12-17T00:00:00Z", "archive_last_modified": "x",
             "archive_etag": '"abc"',

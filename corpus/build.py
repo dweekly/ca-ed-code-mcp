@@ -51,6 +51,18 @@ STATIC_FILE_LIMIT = 20_000
 # of its sections in a year, so a 5% fall means a truncated or mis-parsed archive.
 MAX_SECTION_DROP_FRACTION = 0.05
 
+# Refuse to publish when the table of contents places fewer than this fraction of the
+# section numbers under a heading. In the December 2026 archive it places all 11,634, so
+# anything under 95% means the contents tables are cut off. Heuristic, and the same 5%
+# tolerance as above.
+MIN_PLACED_FRACTION = 0.95
+
+# Fewest section numbers a code may have and still be deployed. This is the check that
+# works on a first publish, when there is no previous count to compare with. The Education
+# Code had 11,634 in December 2026; cloudflare/verify.sh applies the same floor to the
+# live site.
+MIN_SECTIONS = {"EDC": 10_000}
+
 # Column positions, from the Legislature's loader scripts in pubinfo_load.zip
 # (law_section_tbl.sql, law_toc_tbl.sql, law_toc_sections_tbl.sql, codes_tbl.sql).
 SECTION_COLUMNS = 18
@@ -142,7 +154,8 @@ _TEXT_TIMING = re.compile(
     r"remains? in effect|ceases? to be|effective only|not be implemented|implemented only|"
     r"contingent (?:up)?on)\b"
     r"|\b(?:operation|implementation) of this " + _SELF + r"\b[^.;]{0,160}?"
-    r"\b(?:contingent|subject to|only|unless)\b")
+    r"\b(?:contingent|subject to|only|unless)\b"
+    r"|\b(?:implement|carry out) this " + _SELF + r"\s+only\b")
 
 
 class BuildError(Exception):
@@ -483,6 +496,7 @@ def _files_beside(out_dir: str, slug: str) -> int:
 
 def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = None,
           previous_count: int | None = None, file_limit: int = STATIC_FILE_LIMIT,
+          min_placed_fraction: float = MIN_PLACED_FRACTION,
           now: datetime.datetime | None = None) -> dict:
     """Write the static files for `code` and return the meta record. Raises BuildError."""
     headers = headers or {}
@@ -577,8 +591,12 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
 
     if not sections:
         raise BuildError(f"no sections found for {code}")
-    if not any(node["sections"] for node in nodes.values()):
-        raise BuildError("the table of contents places no section under any heading")
+    placed = {section for node in nodes.values() for section in node["sections"]}
+    placed_count = len(placed & sections.keys())
+    if placed_count < len(sections) * min_placed_fraction:
+        raise BuildError(
+            f"the table of contents places only {placed_count} of {len(sections)} sections "
+            f"under a heading (at least {min_placed_fraction:.0%} required)")
     # Everything Cloudflare will upload from out_dir: this code's section files, its
     # index.json and toc.json, meta.json, and whatever else already sits beside them
     # (the landing page, another code's folder).

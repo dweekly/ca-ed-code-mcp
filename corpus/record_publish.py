@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Append one line describing a publish to corpus/publish-log.jsonl.
+"""Append one line describing a publish to corpus/publish-log.jsonl, once per publish.
 
-The weekly refresh job runs this after the live site verifies, then commits the file. The
-log shows what was published when. The commit is also repository activity, which GitHub
-requires within every 60 days to keep a scheduled workflow enabled in a public repository.
+The weekly refresh job runs this on every run, after the live site verifies, against the
+meta.json the live site is serving, then commits the file if it changed. So a publish whose
+own run failed before this step is recorded by the next run. The log shows what was
+published when. The commit is also repository activity, which GitHub requires within every
+60 days to keep a scheduled workflow enabled in a public repository.
 
-    python3 corpus/record_publish.py cloudflare/public/meta.json corpus/publish-log.jsonl
+    python3 corpus/record_publish.py LIVE_META.json corpus/publish-log.jsonl
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 # Counts copied from meta.json for each code. A jump in the two "marked" counts means the
@@ -34,7 +37,16 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     with open(args[0], encoding="utf-8") as handle:
-        line = json.dumps(record(json.load(handle)), separators=(",", ":"))
+        entry = record(json.load(handle))
+    if os.path.exists(args[1]):
+        with open(args[1], encoding="utf-8") as handle:
+            for line in handle:
+                seen = json.loads(line)
+                if (seen["published_at"], seen["archive_etag"]) == (
+                        entry["published_at"], entry["archive_etag"]):
+                    print(f"already recorded: {entry['published_at']}")
+                    return 0
+    line = json.dumps(entry, separators=(",", ":"))
     with open(args[1], "a", encoding="utf-8") as handle:
         handle.write(line + "\n")
     print(line)

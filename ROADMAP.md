@@ -36,9 +36,13 @@ Shortcuts taken at prototype stage.
   The list of routine lines was built from the Education Code's notes in the December 2026
   archive. Other codes use more wordings ("Enacted 1872." alone appears 1,000 times) and
   would be over-flagged until the list grows.
-- `read_text` is a search for a section speaking about its own operation or repeal. It does
-  not flag the other sections of an article or chapter that one section sunsets, and it does
-  not flag dates that apply to one subdivision. Carrying a sunset down from the section that
+- `read_text` is a search for a section speaking about its own operation or repeal. Three
+  review rounds in a row each found wordings it missed (the last: "implement this section
+  only in fiscal years in which sufficient funds have been appropriated"), and it also marks
+  some sections it should not. A list of patterns over free text will keep missing some;
+  treat it as a prompt to read, not as coverage. It does not flag the other sections of an
+  article or chapter that one section sunsets, and it does not flag dates that apply to one
+  subdivision. Carrying a sunset down from the section that
   states it to the sections it covers would need the table of contents.
 - The archive keeps sections that are repealed by their own terms (17070.53). Nothing
   compares a section's stated end date with today's date.

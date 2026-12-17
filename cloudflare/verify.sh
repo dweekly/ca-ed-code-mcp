@@ -62,7 +62,7 @@ meta, index, toc = (json.load(open(path)) for path in sys.argv[1:4])
 listed = set(index["sections"])
 placed = {s for node in toc["nodes"] for s in node["sections"]}
 allowed = meta["codes"]["EDC"]["versions_without_heading"]
-print(placed <= listed and len(listed - placed) <= allowed)' "$tmp/meta.json" "$tmp/index.json" "$tmp/toc.json" 2>/dev/null)" True
+print(placed <= listed and len(listed - placed) <= allowed and len(placed) >= 0.95 * len(listed))' "$tmp/meta.json" "$tmp/index.json" "$tmp/toc.json" 2>/dev/null)" True
 
 check "missing section is a 404" "$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$BASE/edc/999999999.json")" 404
 check "CORS header on a section" "$(curl -sS -m 30 -D - -o /dev/null "$BASE/edc/44000.json" | tr -d '\r' | awk 'tolower($1)=="access-control-allow-origin:"{print $2}')" "*"

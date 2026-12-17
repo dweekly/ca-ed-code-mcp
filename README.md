@@ -54,7 +54,7 @@ For an MCP client such as Claude Desktop:
     enactment lines: a condition, a date for one subdivision, a pointer to another version,
     or a wording the build has never seen. 305 of 11,704 versions.
   - `read_text` is true when the section's own text speaks about when it starts, stops or is
-    repealed, which the history note does not always repeat. 360 versions.
+    repealed, which the history note does not always repeat. 364 versions.
 - **The Legislature's data keeps some dead text.** Section 17070.53 says it is repealed as
   of January 1, 2016, and is still published as active. Nothing here removes such sections;
   `read_text` is what marks them.
@@ -111,13 +111,14 @@ column is empty and the note states one. `operative_date`, `inoperative_date` an
    what is already live.
 3. `corpus/build.py` writes one JSON file per Education Code section number, plus the index,
    table of contents and `meta.json`, into `cloudflare/public/`. It refuses to write anything
-   if it meets markup it does not know, a section with no text, more files than Cloudflare's
-   limit, or a sharp fall in the number of sections.
+   if it meets markup it does not know, a section with no text, a table of contents that
+   places under 95% of the sections, more files than Cloudflare's limit, or a sharp fall in
+   the number of sections.
 4. `npm run deploy` uploads `cloudflare/public/` as static files with the worker in
    `cloudflare/src/`. The worker runs only for `/sse`.
 5. `.github/workflows/refresh.yml` runs steps 2 to 4 every Monday, runs
-   `cloudflare/verify.sh` against the live site, and commits one line about the publish to
-   `corpus/publish-log.jsonl`. That commit also keeps the schedule alive: GitHub disables
+   `cloudflare/verify.sh` against the live site, and commits one line about each new
+   publish to `corpus/publish-log.jsonl`. That commit also keeps the schedule alive: GitHub disables
    scheduled workflows in a public repository after 60 days without activity.
 
 ## Develop
@@ -156,7 +157,8 @@ after a code change.
 
 To deploy from a laptop: build as above, then `cd cloudflare && npm run deploy` and
 `./verify.sh`. `npm run deploy` first runs `corpus/check_built.py`, which refuses when
-`public/` does not hold a complete build.
+`public/` does not hold a complete build: fewer than 10,000 Education Code sections, files
+that do not match the index, or a table of contents that is missing or cut short.
 
 Each request to `/sse` writes one `mcp_request` line to Workers Logs with the caller's
 network, client name, tool and section. Read them in the Cloudflare dashboard or with

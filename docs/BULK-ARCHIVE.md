@@ -33,6 +33,10 @@ that information in the public domain.
   publishing only the effective date, or only text and notes.
 - The weekly job commits a record of each publish, which also keeps its schedule enabled.
 - Merge and deploy once the checks pass.
+- After a further review escalation: add the guards against a cut-off archive (contents
+  coverage floor, minimum section count, publish record written on a retry), then ship
+  without waiting for a clean review verdict. Wordings the text warning misses are a stated
+  limit, tracked in the roadmap.
 
 ## What the data requires
 
