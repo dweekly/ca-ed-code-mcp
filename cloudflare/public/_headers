@@ -1,0 +1,9 @@
+/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/edc/*
+  Cache-Control: public, max-age=3600
+
+/meta.json
+  Cache-Control: public, max-age=300

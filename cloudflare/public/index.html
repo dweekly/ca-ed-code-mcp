@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>California Education Code as JSON</title>
+<meta name="description" content="Every section of the California Education Code as plain JSON files, rebuilt weekly from the Legislature's public bulk data.">
+<style>
+  body { font: 1rem/1.55 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; line-height: 1.25; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  code, pre { font: 0.9rem/1.45 ui-monospace, monospace; }
+  pre { overflow-x: auto; padding: 0.75rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 6px; }
+  dt { font-weight: 600; margin-top: 0.75rem; }
+  dd { margin-left: 0; }
+  #status { padding: 0.75rem; border-left: 4px solid currentColor; }
+</style>
+</head>
+<body>
+<h1>California Education Code as JSON</h1>
+<p>Every section of the California Education Code as a plain JSON file, built from the
+California Legislature's public bulk data. No key, no sign-up, no rate limit on the files.</p>
+
+<p id="status">Loading the date of this copy…</p>
+
+<h2>URLs</h2>
+<dl>
+  <dt><a href="/edc/44000.json"><code>/edc/&lt;section&gt;.json</code></a></dt>
+  <dd>One section, for example <code>/edc/44000.json</code> or <code>/edc/44237.5.json</code>.</dd>
+  <dt><a href="/edc/toc.json"><code>/edc/toc.json</code></a></dt>
+  <dd>The table of contents: every title, division, part, chapter and article, with the
+  sections under each.</dd>
+  <dt><a href="/edc/index.json"><code>/edc/index.json</code></a></dt>
+  <dd>Every section number, in order.</dd>
+  <dt><a href="/meta.json"><code>/meta.json</code></a></dt>
+  <dd>Which archive this copy was built from, and when.</dd>
+</dl>
+
+<h2>Read this before relying on a section</h2>
+<ul>
+  <li><strong>A section can have several versions.</strong> The <code>versions</code> list
+  holds all of them. The Legislature's data does not mark which one applies, so read each
+  version's <code>history</code> note.</li>
+  <li><strong>Some text is not in effect yet.</strong> After the Legislature passes a bill,
+  the new text appears here before its start date. Compare <code>effective_date</code>,
+  <code>operative_date</code>, <code>inoperative_date</code> and <code>repeal_date</code>
+  with today's date. A missing date means the data states none.</li>
+  <li><strong>This is an unofficial copy.</strong> Each file links to the official page in
+  its <code>url</code> field. This is not legal advice.</li>
+</ul>
+
+<h2>For AI assistants</h2>
+<p>Fetch the URLs above directly. There is also an MCP endpoint at <code>/sse</code> with one
+tool, <code>fetch_ed_code</code>, which returns the same text with a status line worked out
+for today's date.</p>
+<pre>{
+  "mcpServers": {
+    "ca-ed-code": { "transport": "sse", "url": "<span class="origin">https://this-site</span>/sse" }
+  }
+}</pre>
+
+<h2>Source and license</h2>
+<p>Built from <code>pubinfo_&lt;year&gt;.zip</code> at
+<a href="https://downloads.leginfo.legislature.ca.gov/">downloads.leginfo.legislature.ca.gov</a>,
+which the Legislature rebuilds weekly. Under California Government Code section 10248.5 this
+information is in the public domain. The code that builds this site is at
+<a href="https://github.com/dweekly/ca-ed-code-mcp">github.com/dweekly/ca-ed-code-mcp</a>.</p>
+
+<script>
+  for (const el of document.querySelectorAll('.origin')) el.textContent = location.origin;
+  fetch('/meta.json').then(r => r.json()).then(meta => {
+    const edc = meta.codes.EDC;
+    document.getElementById('status').textContent =
+      `This copy holds ${edc.sections.toLocaleString()} sections (${edc.versions.toLocaleString()} versions). ` +
+      `The Legislature last rebuilt its archive ${meta.source.archive_last_modified || 'on an unknown date'}; ` +
+      `this site was built ${meta.built_at}.`;
+  }).catch(() => {
+    document.getElementById('status').textContent = 'Could not load /meta.json.';
+  });
+</script>
+</body>
+</html>

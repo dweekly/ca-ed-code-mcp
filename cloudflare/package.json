@@ -1,7 +1,7 @@
 {
   "name": "ca-ed-code-mcp-cloudflare",
-  "version": "0.1.0",
-  "description": "CA Education Code MCP Server for Cloudflare Workers",
+  "version": "0.2.0",
+  "description": "California Education Code as static JSON plus an MCP tool, on Cloudflare Workers",
   "main": "src/index.ts",
   "scripts": {
     "dev": "wrangler dev",
@@ -30,8 +30,5 @@
     "typescript": "^5.0.0",
     "vitest": "^1.0.0",
     "wrangler": "^4.173.1"
-  },
-  "dependencies": {
-    "node-html-parser": "^6.0.0"
   }
 }

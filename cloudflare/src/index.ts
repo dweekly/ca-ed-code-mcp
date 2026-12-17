@@ -1,5 +1,9 @@
 /**
- * CA Ed Code MCP Server - Cloudflare Workers Entry Point (Fixed)
+ * CA Ed Code worker entry point.
+ *
+ * Cloudflare serves the files under ./public (section JSON, table of contents, landing page)
+ * directly, without running this code. The worker only sees requests that match no file:
+ * the MCP endpoint at /sse, and anything unknown.
  */
 
 import { Env, MCPRequest } from './types';
@@ -30,14 +34,18 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     
-    // Only handle SSE endpoint
+    // Anything that is neither a static file nor the MCP endpoint does not exist.
     if (url.pathname !== '/sse') {
-      return new Response('CA Ed Code MCP Server - Use /sse endpoint for MCP protocol', {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/plain',
+      return new Response(
+        JSON.stringify({
+          error: 'Not found',
+          hint: 'Sections are at /edc/<section>.json, for example /edc/44000.json. See / for the full list of URLs.'
+        }),
+        {
+          status: 404,
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
         }
-      });
+      );
     }
 
     // Get client IP for rate limiting
@@ -45,9 +53,9 @@ export default {
                 request.headers.get('X-Forwarded-For') || 
                 'unknown';
 
-    // Per-IP rate limit via the Workers Rate Limiting binding. It keeps its
-    // counters in memory at the edge, so it costs no KV writes. Fails open if
-    // the binding is missing.
+    // Per-IP rate limit via the Workers Rate Limiting binding. It protects the account's
+    // daily worker request allowance; the static files need none. Fails open if the binding
+    // is missing.
     const limited = env.RATE_LIMITER
       ? !(await env.RATE_LIMITER.limit({ key: ip })).success
       : false;
@@ -81,7 +89,7 @@ export default {
         const body = await request.text();
         
         // Create MCP server instance
-        const mcpServer = new MCPServer(env);
+        const mcpServer = new MCPServer(env, url.origin);
         
         // Parse the request
         const mcpRequest: MCPRequest = JSON.parse(body);
@@ -94,7 +102,8 @@ export default {
           tool: mcpRequest.params?.name,
           section: mcpRequest.params?.arguments?.section,
           client: mcpRequest.params?.clientInfo,
-          cache: mcpServer.lastCache,
+          found: mcpServer.lastLookup?.found,
+          versions: mcpServer.lastLookup?.versions,
           error: response.error?.code ?? (response.result?.isError ? 'tool_error' : undefined)
         });
 

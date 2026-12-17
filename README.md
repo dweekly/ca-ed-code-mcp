@@ -1,54 +1,32 @@
-# CA Ed Code MCP Server
+# California Education Code as JSON, with an MCP tool
 
-A Model Context Protocol (MCP) server that provides access to California Education Code sections by fetching content from the official California Legislative Information website.
+Every section of the California Education Code as a plain JSON file, rebuilt weekly from the
+California Legislature's public bulk data and served from Cloudflare. An MCP tool at the same
+address returns the same text for AI assistants.
 
-## Overview
+Stage: prototype. Unofficial copy; not legal advice.
 
-This MCP server enables AI models to retrieve California Education Code sections on-demand. Simply provide an Ed Code section number (e.g., "15278"), and the server will fetch and return the full text along with the source URL.
+## Use it
 
-## Features
+Live at `https://ca-ed-code-mcp.david-5bf.workers.dev`.
 
-- 🔍 Fetch any California Education Code section by number
-- 🔗 Includes direct links to the official source
-- 💾 Intelligent caching to minimize requests to the state website
-- 🛡️ Robust error handling for invalid sections or network issues
-- 🚀 Fast response times with built-in caching
+| URL | What it returns |
+| --- | --- |
+| `/edc/<section>.json` | One section, e.g. `/edc/44000.json` or `/edc/44237.5.json` |
+| `/edc/toc.json` | Table of contents: every heading with the sections under it |
+| `/edc/index.json` | Every section number, in order |
+| `/meta.json` | Which archive this copy was built from, and when |
+| `/sse` | MCP endpoint with one tool, `fetch_ed_code` |
 
-## Installation
+The JSON files need no key and have no rate limit. Cloudflare serves them as static files
+without running any code.
 
-See [LOCAL_DEPLOYMENT.md](LOCAL_DEPLOYMENT.md) for detailed setup instructions with Claude Desktop.
-
-### Quick Start
-
-1. Clone the repository:
 ```bash
-git clone https://github.com/dweekly/ca-ed-code-mcp.git
-cd ca-ed-code-mcp
+curl https://ca-ed-code-mcp.david-5bf.workers.dev/edc/44000.json
 ```
 
-2. Create and activate a virtual environment:
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
+For an MCP client such as Claude Desktop:
 
-3. Install dependencies:
-```bash
-pip install -r requirements.txt
-```
-
-4. Configure in Claude Desktop (see [LOCAL_DEPLOYMENT.md](LOCAL_DEPLOYMENT.md) for details)
-
-## Deployment Options
-
-### 1. Cloudflare Workers (Remote) - LIVE! 🚀
-
-The server is publicly available at:
-```
-https://ca-ed-code-mcp.david-5bf.workers.dev/sse
-```
-
-Add to Claude Desktop:
 ```json
 {
   "mcpServers": {
@@ -60,186 +38,122 @@ Add to Claude Desktop:
 }
 ```
 
-### 2. Local Deployment
+## Read this before relying on a section
 
-See [LOCAL_DEPLOYMENT.md](LOCAL_DEPLOYMENT.md) for running your own instance.
+- **A section number can have several versions.** `versions` lists all of them. The
+  Legislature's data marks every row active and never says which one applies, so each version
+  carries its `history` note. Typical case: one version that ends on a date and another that
+  starts on it.
+- **Some text is not in effect yet.** New law appears in the archive months before its start
+  date, and the text it replaces disappears. Compare `effective_date`, `operative_date`,
+  `inoperative_date` and `repeal_date` with today's date. A `null` date means the data states
+  none. The MCP tool does this comparison and prints a status line.
+- **The copy can be up to a week old, or older if the refresh job stops.** `source` in every
+  file says which archive it came from. The MCP tool warns when the archive is over 21 days old.
 
-## Usage
-
-### With Claude Desktop
-
-1. Add the server configuration (see above)
-2. Restart Claude Desktop
-3. Ask Claude: "Can you fetch California Education Code section 15278?"
-
-### API Examples
-
-Fetch Ed Code section:
-```bash
-curl -X POST https://ca-ed-code-mcp.david-5bf.workers.dev/sse \
-  -H "Accept: text/event-stream" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch_ed_code","arguments":{"section":"15278"}}}'
-```
-
-### Starting the Server (Local)
-
-```bash
-python -m ca_ed_code_mcp.server
-```
-
-### MCP Configuration
-
-Add this server to your MCP client configuration:
+A section file looks like this:
 
 ```json
 {
-  "mcpServers": {
-    "ca-ed-code": {
-      "command": "python",
-      "args": ["-m", "ca_ed_code_mcp.server"],
-      "cwd": "/path/to/ca-ed-code-mcp"
+  "schema": 1,
+  "code": "EDC",
+  "code_name": "Education Code",
+  "section": "313",
+  "url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=EDC&sectionNum=313.",
+  "versions": [
+    {
+      "id": "EDC313.20266192",
+      "effective_date": "2026-09-27",
+      "operative_date": null,
+      "inoperative_date": "2027-07-01",
+      "repeal_date": "2028-01-01",
+      "conditional": false,
+      "history": "Amended by Stats. 2026, Ch. 619, Sec. 2. (AB 2555) Effective September 27, 2026. Inoperative July 1, 2027, by its own provisions. ...",
+      "hierarchy": ["TITLE 1. GENERAL EDUCATION CODE PROVISIONS", "..."],
+      "text": "(a) Each school district that has one or more pupils who are English learners ..."
     }
+  ],
+  "source": {
+    "publisher": "California Legislative Counsel",
+    "archive_url": "https://downloads.leginfo.legislature.ca.gov/pubinfo_2027.zip",
+    "archive_last_modified": "Mon, 14 Dec 2026 05:22:27 GMT",
+    "archive_etag": "\"800d547-662913a3b2ac0\""
   }
 }
 ```
 
-### Available Tools
+`operative_date`, `inoperative_date` and `repeal_date` are read from the history note and are
+filled only when the note states one plain date. `conditional` is true when the note makes the
+version depend on a condition. The note itself is always there to check.
 
-#### `fetch_ed_code`
+## How it works
 
-Fetches a California Education Code section.
+1. The Legislature publishes all 30 California codes in `pubinfo_<year>.zip` at
+   [downloads.leginfo.legislature.ca.gov](https://downloads.leginfo.legislature.ca.gov/) and
+   rebuilds it every Sunday. Government Code section 10248.5 places it in the public domain.
+2. `corpus/fetch.sh` downloads the newest archive, or skips the download when its ETag matches
+   what is already live.
+3. `corpus/build.py` writes one JSON file per Education Code section number, plus the index,
+   table of contents and `meta.json`, into `cloudflare/public/`. It refuses to write anything
+   if it meets markup it does not know, a section with no text, more files than Cloudflare's
+   limit, or a sharp fall in the number of sections.
+4. `wrangler deploy` uploads `cloudflare/public/` as static files with the worker in
+   `cloudflare/src/`. The worker runs only for `/sse`.
+5. `.github/workflows/refresh.yml` runs steps 2 to 4 every Monday, then runs
+   `cloudflare/verify.sh` against the live site.
 
-**Parameters:**
-- `section` (string, required): The Ed Code section number (e.g., "15278", "44237.5")
+## Develop
 
-**Returns:**
-```json
-{
-  "section": "15278",
-  "title": "Optional section title",
-  "content": "Full text of the education code section...",
-  "url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=15278.&lawCode=EDC"
-}
-```
-
-**Example:**
-```
-User: What does CA Ed Code 15278 say?
-Assistant: I'll fetch California Education Code section 15278 for you.
-
-[Calls fetch_ed_code with section="15278"]
-
-Section 15278 states: [content of the section]...
-```
-
-## Development
-
-### Setting Up Development Environment
-
-1. Install development dependencies:
 ```bash
-pip install -r requirements-dev.txt
+# Build script: standard library only
+python3 -m venv .venv
+.venv/bin/python -m unittest discover -s corpus -v
+
+# Worker
+cd cloudflare
+npm ci
+npm run typecheck
+npm run test:ci
 ```
 
-2. Install pre-commit hooks:
+Build from the real archive (134 MB download) and check a local server:
+
 ```bash
-pre-commit install
+corpus/fetch.sh /tmp/pubinfo
+.venv/bin/python corpus/build.py /tmp/pubinfo/pubinfo.zip cloudflare/public \
+  --code EDC --headers /tmp/pubinfo/pubinfo.headers
+cd cloudflare && npx wrangler dev --local      # serves http://localhost:8787
+./verify.sh http://localhost:8787               # in another shell
 ```
 
-3. Run tests:
-```bash
-pytest
-```
+On macOS, `wrangler dev` 4.173.1 exited with `spawn EBADF` when `public/` held all 11,636
+files, and started normally with `--assets` pointed at a folder holding a handful of them.
 
-4. Run linting:
-```bash
-ruff check .
-```
+## Deploy
 
-### Project Structure
+The weekly workflow deploys by itself. It needs two repository secrets:
+`CLOUDFLARE_API_TOKEN`, a token allowed to edit Workers scripts on the account, and
+`CLOUDFLARE_ACCOUNT_ID`. Run it by hand from the Actions tab with **force** ticked to redeploy
+after a code change.
 
-```
-ca-ed-code-mcp/
-├── src/
-│   └── ca_ed_code_mcp/
-│       ├── __init__.py
-│       ├── server.py      # MCP server implementation
-│       ├── scraper.py     # Web scraping logic
-│       └── cache.py       # Caching layer
-├── tests/                 # Test suite
-├── .gitignore
-├── pyproject.toml        # Project configuration
-├── requirements.txt      # Production dependencies
-├── requirements-dev.txt  # Development dependencies
-├── README.md            # This file
-├── AGENTS.md           # Development process documentation
-└── TODO.md             # Task tracking
-```
+To deploy from a laptop: build as above, then `cd cloudflare && npx wrangler deploy` and
+`./verify.sh`.
 
-### Testing
+Each request to `/sse` writes one `mcp_request` line to Workers Logs with the caller's
+network, client name, tool and section. Read them in the Cloudflare dashboard or with
+`npx wrangler tail ca-ed-code-mcp --format=json`.
 
-Run the test suite:
-```bash
-# Run all tests
-pytest
+## Documents
 
-# Run with coverage
-pytest --cov=ca_ed_code_mcp
+- [Bulk archive plan](docs/BULK-ARCHIVE.md): why and how the service moved to the Legislature's bulk archive, with exit checks (updated 2026-12-17; update when: the data source, hosting or scope changes)
+- [Roadmap](ROADMAP.md): what is next, and the shortcuts taken at prototype stage (updated 2026-12-17; update when: an item ships or a new shortcut is taken)
+- [Local deployment](LOCAL_DEPLOYMENT.md): running the older local Python server under `src/` (updated 2025-06-01; update when: the Python server changes or is removed)
+- [Agent notes](AGENTS.md): development notes for the older local Python server (updated 2025-06-01; update when: the Python server changes or is removed)
 
-# Run specific test file
-pytest tests/test_scraper.py
-```
-
-### Contributing
-
-1. Check TODO.md for pending tasks
-2. Create a feature branch
-3. Make your changes
-4. Ensure tests pass and code is linted
-5. Submit a pull request
-
-## Configuration
-
-Environment variables (optional):
-
-- `CA_ED_CODE_CACHE_DIR`: Cache directory path (default: `.cache`)
-- `CA_ED_CODE_CACHE_TTL`: Cache TTL in seconds (default: 86400)
-- `CA_ED_CODE_TIMEOUT`: Request timeout in seconds (default: 30)
-- `CA_ED_CODE_DEBUG`: Enable debug logging (default: false)
-
-## Troubleshooting
-
-### Common Issues
-
-1. **SSL Certificate Errors**
-   - The CA legislature website may have certificate issues
-   - Set `CA_ED_CODE_VERIFY_SSL=false` (not recommended for production)
-
-2. **Rate Limiting**
-   - The server implements automatic retry with exponential backoff
-   - Cached responses are used when available
-
-3. **Invalid Section Numbers**
-   - The server returns clear error messages for non-existent sections
-   - Check the official website for valid section numbers
-
-### Debug Mode
-
-Enable debug logging:
-```bash
-CA_ED_CODE_DEBUG=true python -m ca_ed_code_mcp.server
-```
+The Python server under `src/` is the original local version. It fetches pages from the
+Legislature's website one at a time and is not what runs at the live address.
 
 ## License
 
-MIT License - See LICENSE file for details
-
-## Acknowledgments
-
-- Built using the [Model Context Protocol](https://modelcontextprotocol.io/)
-- Data sourced from [California Legislative Information](https://leginfo.legislature.ca.gov/)
-
-## Support
-
-For issues and feature requests, please use the [GitHub issue tracker](https://github.com/dweekly/ca-ed-code-mcp/issues).
+Code: MIT, see [LICENSE](LICENSE). Statute text: public domain under California Government
+Code section 10248.5.

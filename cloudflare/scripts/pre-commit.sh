@@ -5,21 +5,10 @@
 
 echo "🔍 Checking for secrets..."
 
-# Check if wrangler.toml is being committed
-if git diff --cached --name-only | grep -q "^cloudflare/wrangler\.toml$"; then
-    echo "❌ ERROR: Attempting to commit wrangler.toml"
-    echo "   This file contains KV namespace IDs and should not be committed."
-    echo "   Use 'git reset HEAD cloudflare/wrangler.toml' to unstage it."
-    exit 1
-fi
-
-# Check for KV namespace patterns in staged files
+# Check for 32-character hex strings, the shape of Cloudflare account and namespace IDs
 if git diff --cached | grep -E "[a-f0-9]{32}"; then
-    echo "⚠️  WARNING: Possible KV namespace ID detected in staged changes."
-    echo "   Please review your changes to ensure no secrets are being committed."
-    echo ""
-    echo "   Found patterns that look like KV IDs:"
-    git diff --cached | grep -E "[a-f0-9]{32}" | head -5
+    echo "⚠️  WARNING: Possible Cloudflare ID detected in staged changes."
+    echo "   wrangler.toml is committed and must not hold account or namespace IDs."
     echo ""
     read -p "   Are you sure you want to continue? (y/N) " -n 1 -r
     echo
