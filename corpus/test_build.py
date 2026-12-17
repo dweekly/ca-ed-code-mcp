@@ -441,6 +441,14 @@ class TextTiming(unittest.TestCase):
             "available.",
             "(b) (2) Pursuant to that review, this section is repealed on January 1, 2019.",
             "The provisions of this chapter shall become\ninoperative on July 1, 2030.",
+            "(b) This section shall become effective only when the longitudinal data on "
+            "pupils can be disaggregated.",
+            "(d) The operation of this section is subject to an appropriation being made for "
+            "purposes of this section in the annual Budget Act or another statute.",
+            "The implementation of this section is contingent upon an appropriation for its "
+            "purposes in the annual Budget Act.",
+            "(f) This part shall not be implemented by the system unless specifically "
+            "authorized by a statute.",
         ):
             self.assertTrue(build.text_states_timing(text), text)
 
@@ -484,6 +492,16 @@ class DeployGuard(BuildCase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(toc, handle)
         self.assertIn("places 0 of 2 sections", check_built.problems(self.out)[0])
+
+    def test_table_of_contents_naming_a_section_with_no_file_is_refused(self):
+        self.run_build(good_archive())
+        path = os.path.join(self.out, "edc", "toc.json")
+        toc = self.read("edc/toc.json")
+        toc["nodes"][1]["sections"].append("999")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(toc, handle)
+        self.assertIn("toc.json names 1 sections that have no file",
+                      check_built.problems(self.out)[0])
 
     def test_publish_record(self):
         meta = self.run_build(good_archive(), headers={"etag": '"abc"', "last_modified": "x"},

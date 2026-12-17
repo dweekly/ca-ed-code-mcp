@@ -28,6 +28,9 @@ def _toc_problems(folder: str, code: str, entry: dict, listed: list[str]) -> lis
     if len(nodes) != entry["toc_nodes"]:
         found.append(f"{code}: meta.json says {entry['toc_nodes']} headings, "
                      f"toc.json holds {len(nodes)}")
+    missing = placed - set(listed)
+    if missing:
+        found.append(f"{code}: toc.json names {len(missing)} sections that have no file")
     # Sections the contents do not place are counted by the build, one version at a time.
     unplaced = len(set(listed) - placed)
     if unplaced > entry["versions_without_heading"]:

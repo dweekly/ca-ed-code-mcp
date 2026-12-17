@@ -120,8 +120,8 @@ describe('versionStatus', () => {
 
   it('points at the text when the text speaks about its own timing', () => {
     expect(versionStatus(version({ read_text: true }), '2026-12-17')).toEqual([
-      'Its own text speaks about when it starts, stops or is repealed. Read the text for ' +
-        'those terms.'
+      'Its own text appears to set terms for when it starts, stops or is repealed. Read ' +
+        'the text for those terms.'
     ]);
   });
 });

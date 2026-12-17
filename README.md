@@ -58,9 +58,11 @@ For an MCP client such as Claude Desktop:
 - **The Legislature's data keeps some dead text.** Section 17070.53 says it is repealed as
   of January 1, 2016, and is still published as active. Nothing here removes such sections;
   `read_text` is what marks them.
-- **The flags have limits.** A sunset written in one section for its whole article ("This
-  article shall remain in effect only until...") is flagged on that section only, not on
-  its neighbors. A date that applies to one subdivision or one reporting duty is not flagged.
+- **The flags have limits.** `read_text` is a nearness test on the wording, not a reading
+  of the sentence, so it sometimes marks a section that is fine and misses one that is not.
+  A sunset written in one section for its whole article ("This article shall remain in
+  effect only until...") is flagged on that section only, not on its neighbors. A date that
+  applies to one subdivision or one reporting duty is not flagged.
 - **The copy can be up to a week old, or older if the refresh job stops.** `source` in every
   file says which archive it came from. The MCP tool warns when the archive is over 21 days old.
 

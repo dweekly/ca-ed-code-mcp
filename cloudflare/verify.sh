@@ -54,7 +54,15 @@ check "index.json status" "$(curl -sS -m 30 -o "$tmp/index.json" -w '%{http_code
 check "index.json matches meta.json" "$(json "$tmp/index.json" 'len(d["sections"])')" "$sections"
 check "toc.json status" "$(curl -sS -m 30 -o "$tmp/toc.json" -w '%{http_code}' "$BASE/edc/toc.json")" 200
 check "toc.json has headings" "$(json "$tmp/toc.json" 'len(d["nodes"]) > 100')" True
-check "toc.json places the sections under headings" "$(json "$tmp/toc.json" 'len({s for n in d["nodes"] for s in n["sections"]})')" "$sections"
+# Same rule as corpus/check_built.py: every section the contents name has a file, and no
+# more sections are left unplaced than the build counted.
+check "toc.json agrees with index.json" "$(python3 -c '
+import json, sys
+meta, index, toc = (json.load(open(path)) for path in sys.argv[1:4])
+listed = set(index["sections"])
+placed = {s for node in toc["nodes"] for s in node["sections"]}
+allowed = meta["codes"]["EDC"]["versions_without_heading"]
+print(placed <= listed and len(listed - placed) <= allowed)' "$tmp/meta.json" "$tmp/index.json" "$tmp/toc.json" 2>/dev/null)" True
 
 check "missing section is a 404" "$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$BASE/edc/999999999.json")" 404
 check "CORS header on a section" "$(curl -sS -m 30 -D - -o /dev/null "$BASE/edc/44000.json" | tr -d '\r' | awk 'tolower($1)=="access-control-allow-origin:"{print $2}')" "*"

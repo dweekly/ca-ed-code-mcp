@@ -116,15 +116,22 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npm run deploy
 
+      # Runs on every run, including one that found the archive unchanged. Otherwise a
+      # deploy that failed verification would look healthy on the next run, because the
+      # live ETag already matches.
       - name: Verify the live site
-        if: steps.fetch.outputs.status == 'downloaded'
         env:
+          FETCH_STATUS: ${{ steps.fetch.outputs.status }}
           ARCHIVE_ETAG: ${{ steps.fetch.outputs.etag }}
         run: |
+          expected=()
+          if [ "$FETCH_STATUS" = "downloaded" ]; then
+            built_at=$(python3 -c 'import json; print(json.load(open("cloudflare/public/meta.json"))["built_at"])')
+            expected=("$ARCHIVE_ETAG" "$built_at")
+          fi
           # A new deploy takes a few seconds to reach every location, so allow some retries.
-          built_at=$(python3 -c 'import json; print(json.load(open("cloudflare/public/meta.json"))["built_at"])')
           for attempt in 1 2 3 4 5; do
-            if cloudflare/verify.sh "$SITE_URL" "$ARCHIVE_ETAG" "$built_at"; then exit 0; fi
+            if cloudflare/verify.sh "$SITE_URL" "${expected[@]}"; then exit 0; fi
             echo "verification attempt $attempt failed; waiting 20 seconds"
             sleep 20
           done

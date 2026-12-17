@@ -124,8 +124,8 @@ export function versionStatus(version: SectionVersion, today: string): string[] 
   }
   if (version.read_text) {
     status.push(
-      'Its own text speaks about when it starts, stops or is repealed. Read the text for ' +
-        'those terms.'
+      'Its own text appears to set terms for when it starts, stops or is repealed. Read ' +
+        'the text for those terms.'
     );
   }
   return status;

@@ -129,11 +129,20 @@ _ROUTINE = [
     re.compile(r"^(See later operative version)\b.*$"),
 ]
 # A section's own text speaking about when it, or the article, chapter or part that holds
-# it, starts, stops or is repealed: "This section shall remain in effect only until January
-# 1, 2016, and as of that date is repealed". The history note does not always repeat this.
+# it, starts, stops or is repealed, or what its operation depends on:
+#   "This section shall remain in effect only until January 1, 2016, and as of that date is
+#    repealed"; "This section shall become effective only when ..."; "The operation of this
+#    section is subject to an appropriation ...".
+# The history note does not always repeat this. The match is a nearness test, not a reading
+# of the sentence, so it both over-marks (24415.5, where "repealed" refers to regulations)
+# and under-marks. It is a prompt to read the text, nothing more.
+_SELF = r"(?:section|article|chapter|part|division|title|act|initiative|statute)"
 _TEXT_TIMING = re.compile(
-    r"\b[Tt]his (?:section|article|chapter|part|division|title|act|initiative|statute)\b"
-    r"[^.;]{0,160}?\b(?:operative|inoperative|repealed|remains? in effect|ceases? to be)\b")
+    r"\b[Tt]his " + _SELF + r"\b[^.;]{0,160}?\b(?:operative|inoperative|repealed|"
+    r"remains? in effect|ceases? to be|effective only|not be implemented|implemented only|"
+    r"contingent (?:up)?on)\b"
+    r"|\b(?:operation|implementation) of this " + _SELF + r"\b[^.;]{0,160}?"
+    r"\b(?:contingent|subject to|only|unless)\b")
 
 
 class BuildError(Exception):
