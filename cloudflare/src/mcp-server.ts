@@ -1,35 +1,44 @@
 /**
- * MCP Server implementation for Cloudflare Workers
+ * The MCP side of the worker: one tool, fetch_ed_code, answered from the static section
+ * files that corpus/build.py writes and Cloudflare serves from ./public.
  */
 
-import { Env, MCPRequest, MCPResponse, MCPTool, MCPError, SSEMessage } from './types';
-import { EdCodeParser } from './parser';
-import { Cache } from './cache';
+import { Env, MCPRequest, MCPResponse, MCPTool, SSEMessage } from './types';
+import { SectionFile, formatSection, normalizeSection } from './sections';
+
+/** Law code this worker serves, and the folder its files live in under ./public. */
+const CODE_PATH = 'edc';
+
+/** An HTTP date as ISO 8601, or null when it is missing or not a date. */
+function isoTime(httpDate: string | null): string | null {
+  const time = httpDate ? Date.parse(httpDate) : NaN;
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
+}
 
 export class MCPServer {
-  private cache: Cache;
-  /** Whether the last fetch_ed_code call was served from cache; for request logging. */
-  lastCache?: 'hit' | 'miss';
-
-  constructor(env: Env) {
-    this.cache = new Cache(env);
-  }
+  /** What the last fetch_ed_code call found, for request logging. */
+  lastLookup?: { found: boolean; versions?: number };
 
   /**
-   * Handle MCP request
+   * @param env    worker bindings; ASSETS reads the static files
+   * @param origin origin of the incoming request, used to address the static files
+   * @param now    clock, injectable for tests
    */
+  constructor(
+    private env: Env,
+    private origin: string,
+    private now: () => Date = () => new Date()
+  ) {}
+
   async handleRequest(request: MCPRequest): Promise<MCPResponse> {
     try {
       switch (request.method) {
         case 'initialize':
           return this.handleInitialize(request);
-        
         case 'tools/list':
           return this.handleToolsList(request);
-        
         case 'tools/call':
           return await this.handleToolCall(request);
-        
         default:
           return this.error(request.id, -32601, 'Method not found');
       }
@@ -39,120 +48,61 @@ export class MCPServer {
     }
   }
 
-  /**
-   * Handle initialize request
-   */
   private handleInitialize(request: MCPRequest): MCPResponse {
     return {
       jsonrpc: '2.0',
       id: request.id,
       result: {
         protocolVersion: '0.1.0',
-        capabilities: {
-          tools: {}
-        },
-        serverInfo: {
-          name: 'ca-ed-code-mcp',
-          version: '0.1.0'
-        }
+        capabilities: { tools: {} },
+        serverInfo: { name: 'ca-ed-code-mcp', version: '0.2.0' }
       }
     };
   }
 
-  /**
-   * Handle tools/list request
-   */
   private handleToolsList(request: MCPRequest): MCPResponse {
     const tools: MCPTool[] = [
       {
         name: 'fetch_ed_code',
-        description: 'Fetch California Education Code section content by section number',
+        description:
+          'Fetch a California Education Code section by number. Returns every version the ' +
+          'Legislature publishes for that number, each with its history note and a status ' +
+          'line when it is not yet in effect, not yet operative, or scheduled to end.',
         inputSchema: {
           type: 'object',
           properties: {
             section: {
               type: 'string',
-              description: "The Ed Code section number (e.g., '15278', '44237.5')"
+              description: "The Ed Code section number (e.g., '15278', '44238.5')"
             }
           },
           required: ['section']
         }
       }
     ];
-
-    return {
-      jsonrpc: '2.0',
-      id: request.id,
-      result: { tools }
-    };
+    return { jsonrpc: '2.0', id: request.id, result: { tools } };
   }
 
-  /**
-   * Handle tools/call request
-   */
   private async handleToolCall(request: MCPRequest): Promise<MCPResponse> {
     const { name, arguments: args } = request.params || {};
 
     if (name !== 'fetch_ed_code') {
       return this.error(request.id, -32602, 'Unknown tool');
     }
-
-    if (!args || !args.section) {
+    if (!args || args.section === undefined || args.section === null || args.section === '') {
       return this.error(request.id, -32602, 'Missing required parameter: section');
     }
-
-    const section = String(args.section).trim();
-    
-    // Validate section format
-    if (!/^\d+(\.\d+)?$/.test(section)) {
+    const section = normalizeSection(args.section);
+    if (!section) {
       return this.error(request.id, -32602, 'Invalid section format');
     }
 
-    try {
-      // Check cache first
-      let result = await this.cache.get(section);
-      this.lastCache = result ? 'hit' : 'miss';
-      
-      if (!result) {
-        // Fetch from website
-        const url = EdCodeParser.buildUrl(section);
-        const response = await fetch(url, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; CA-Ed-Code-MCP/1.0)'
-          }
-        });
+    const response = await this.env.ASSETS.fetch(
+      new Request(new URL(`/${CODE_PATH}/${section}.json`, this.origin))
+    );
 
-        if (!response.ok) {
-          return this.error(request.id, -32000, `Failed to fetch section ${section}`);
-        }
-
-        const html = await response.text();
-        result = EdCodeParser.parseSection(html, section);
-
-        if (!result) {
-          return {
-            jsonrpc: '2.0',
-            id: request.id,
-            result: {
-              content: [
-                {
-                  type: 'text',
-                  text: `Error: Could not find California Education Code section ${section}. Please verify the section number exists.`
-                }
-              ],
-              isError: true
-            }
-          };
-        }
-
-        // Add fetch timestamp
-        result.fetchedAt = new Date().toISOString();
-
-        // Cache the result
-        await this.cache.set(section, result);
-      }
-
-      // Return structured response
+    if (response.status === 404) {
+      this.lastLookup = { found: false };
       return {
         jsonrpc: '2.0',
         id: request.id,
@@ -160,47 +110,52 @@ export class MCPServer {
           content: [
             {
               type: 'text',
-              text: result.content
+              text:
+                `Error: Could not find California Education Code section ${section}. ` +
+                'Please verify the section number exists.'
             }
           ],
-          isError: false,
-          // Additional structured metadata
-          section: result.section,
-          title: result.title,
-          url: result.url,
-          fetchedAt: result.fetchedAt || new Date().toISOString()
+          isError: true
         }
       };
-    } catch (error) {
-      console.error('Tool call error:', error);
-      return this.error(request.id, -32000, 'Failed to fetch Ed Code section');
     }
-  }
+    if (!response.ok) {
+      return this.error(request.id, -32000, `Failed to read section ${section}`);
+    }
 
-  /**
-   * Create error response
-   */
-  private error(id: string | number, code: number, message: string): MCPResponse {
+    const file = (await response.json()) as SectionFile;
+    this.lastLookup = { found: true, versions: file.versions.length };
+
     return {
       jsonrpc: '2.0',
-      id,
-      error: { code, message }
+      id: request.id,
+      result: {
+        content: [{ type: 'text', text: formatSection(file, this.now()) }],
+        isError: false,
+        // Extra fields beyond the MCP result shape, kept for callers that read them.
+        section: file.section,
+        title: `California ${file.code_name} section ${file.section}`,
+        url: file.url,
+        versions: file.versions.length,
+        archiveLastModified: file.source.archive_last_modified,
+        // The scraper this replaced returned the ISO time it read the Legislature's page.
+        // The nearest true equivalent now is when the Legislature rebuilt the archive.
+        fetchedAt: isoTime(file.source.archive_last_modified)
+      }
     };
   }
 
-  /**
-   * Format SSE message
-   */
+  private error(id: string | number, code: number, message: string): MCPResponse {
+    return { jsonrpc: '2.0', id, error: { code, message } };
+  }
+
+  /** Frame a response as one server-sent event. */
   static formatSSE(message: MCPResponse): string {
-    const sseMessage: SSEMessage = {
-      data: JSON.stringify(message)
-    };
-    
+    const sseMessage: SSEMessage = { data: JSON.stringify(message) };
     let output = '';
     if (sseMessage.id) output += `id: ${sseMessage.id}\n`;
     if (sseMessage.event) output += `event: ${sseMessage.event}\n`;
     output += `data: ${sseMessage.data}\n\n`;
-    
     return output;
   }
 }

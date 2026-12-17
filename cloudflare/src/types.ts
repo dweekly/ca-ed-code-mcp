@@ -1,26 +1,12 @@
 /**
- * Type definitions for CA Ed Code MCP Server
+ * Type definitions for the CA Ed Code worker.
  */
 
 export interface Env {
-  CACHE: KVNamespace;
+  /** Static files under ./public: the section JSON written by corpus/build.py. */
+  ASSETS: Fetcher;
   /** Workers Rate Limiting binding; optional so a config without it fails open. */
   RATE_LIMITER?: RateLimit;
-  CACHE_TTL: string;
-  LOG_LEVEL: string;
-}
-
-export interface EdCodeSection {
-  section: string;
-  title: string;
-  content: string;
-  url: string;
-  fetchedAt?: string; // ISO timestamp when fetched from origin
-}
-
-export interface CacheEntry extends EdCodeSection {
-  cachedAt: number;
-  ttl: number;
 }
 
 export interface MCPRequest {

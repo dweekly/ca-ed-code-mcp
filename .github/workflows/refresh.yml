@@ -1,0 +1,154 @@
+name: Refresh from the Legislature's archive
+
+# Downloads the Legislature's bulk archive, rebuilds the static files, deploys them, and
+# commits one line about the publish to corpus/publish-log.jsonl.
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN (permission to edit Workers scripts on
+# the account) and CLOUDFLARE_ACCOUNT_ID.
+
+on:
+  schedule:
+    # Mondays 14:00 UTC. The Legislature rebuilds the archive on Sunday night Pacific time;
+    # its Last-Modified on 2026-12-14 was Monday 05:22 GMT.
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and deploy even when the archive has not changed
+        type: boolean
+        default: false
+
+# Write access is for the publish record committed at the end. The commit is also the
+# repository activity GitHub requires within every 60 days to keep this schedule enabled.
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+env:
+  SITE_URL: https://ca-ed-code-mcp.david-5bf.workers.dev
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Check the deploy secrets are set
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets."
+            exit 1
+          fi
+
+      - name: Read what is live
+        id: live
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          # The live meta.json gives the archive ETag (to skip an unchanged archive) and the
+          # section count (so the build can detect a sharp fall). If it cannot be read, a
+          # scheduled run stops. A forced manual run continues without those two checks,
+          # which is how the first publish happens.
+          status=$(curl -sS -m 30 -o live-meta.json -w '%{http_code}' "$SITE_URL/meta.json" || true)
+          if python3 - "$status" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          try:
+              if sys.argv[1] != "200":
+                  raise ValueError("not HTTP 200")
+              meta = json.load(open("live-meta.json"))
+              etag = meta["source"]["archive_etag"]
+              sections = int(meta["codes"]["EDC"]["sections"])
+          except (ValueError, KeyError, TypeError):
+              sys.exit(1)
+          print(f"etag={etag}")
+          print(f"sections={sections}")
+          PY
+          then
+            echo "read the live meta.json"
+          elif [ "$FORCE" = "true" ]; then
+            echo "::warning::Could not read $SITE_URL/meta.json (HTTP $status); continuing because force is set."
+          else
+            echo "::error::Could not read $SITE_URL/meta.json (HTTP $status). Re-run with force to publish anyway."
+            exit 1
+          fi
+
+      - name: Download the archive if it changed
+        id: fetch
+        env:
+          KNOWN_ETAG: ${{ inputs.force != true && steps.live.outputs.etag || '' }}
+        run: corpus/fetch.sh "$RUNNER_TEMP/pubinfo" "$KNOWN_ETAG"
+
+      - name: Build the Education Code files
+        if: steps.fetch.outputs.status == 'downloaded'
+        env:
+          PREVIOUS_SECTIONS: ${{ steps.live.outputs.sections }}
+        run: |
+          args=()
+          if [ -n "$PREVIOUS_SECTIONS" ]; then args+=(--previous-count "$PREVIOUS_SECTIONS"); fi
+          python3 corpus/build.py "$RUNNER_TEMP/pubinfo/pubinfo.zip" cloudflare/public \
+            --code EDC --headers "$RUNNER_TEMP/pubinfo/pubinfo.headers" "${args[@]}"
+
+      - uses: actions/setup-node@v7
+        if: steps.fetch.outputs.status == 'downloaded'
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install worker dependencies
+        if: steps.fetch.outputs.status == 'downloaded'
+        working-directory: cloudflare
+        run: npm ci
+
+      - name: Deploy
+        if: steps.fetch.outputs.status == 'downloaded'
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run deploy
+
+      # Runs on every run, including one that found the archive unchanged. Otherwise a
+      # deploy that failed verification would look healthy on the next run, because the
+      # live ETag already matches.
+      - name: Verify the live site
+        env:
+          FETCH_STATUS: ${{ steps.fetch.outputs.status }}
+          ARCHIVE_ETAG: ${{ steps.fetch.outputs.etag }}
+        run: |
+          expected=()
+          if [ "$FETCH_STATUS" = "downloaded" ]; then
+            built_at=$(python3 -c 'import json; print(json.load(open("cloudflare/public/meta.json"))["built_at"])')
+            expected=("$ARCHIVE_ETAG" "$built_at")
+          fi
+          # A new deploy takes a few seconds to reach every location, so allow some retries.
+          for attempt in 1 2 3 4 5; do
+            if cloudflare/verify.sh "$SITE_URL" "${expected[@]}"; then exit 0; fi
+            echo "verification attempt $attempt failed; waiting 20 seconds"
+            sleep 20
+          done
+          exit 1
+
+      # Runs on every run and records whatever the live site is serving, unless it is
+      # already in the log. A publish whose own run failed after deploying is picked up here
+      # by the next run.
+      - name: Record the publish
+        run: |
+          curl -fsS -m 30 -o "$RUNNER_TEMP/verified-meta.json" "$SITE_URL/meta.json"
+          python3 corpus/record_publish.py "$RUNNER_TEMP/verified-meta.json" corpus/publish-log.jsonl
+          git add corpus/publish-log.jsonl
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: record the publish of $(date -u +%F)"
+          # Someone may have pushed while this job ran.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

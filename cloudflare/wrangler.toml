@@ -1,0 +1,29 @@
+# Cloudflare Worker configuration.
+#
+# This file holds no account identifiers or secrets. Wrangler takes the account from
+# `wrangler login`, or from CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in CI.
+
+name = "ca-ed-code-mcp"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+# Static files: the section JSON written by corpus/build.py, plus the landing page.
+# A request that matches a file is answered without running the worker, at no charge.
+# Workers Free allows 20,000 files per version; the build refuses to exceed that.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Per-IP limit on the MCP endpoint, the only path that runs the worker. Counts are
+# approximate and kept per Cloudflare location. period must be 10 or 60 seconds.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+# Workers Logs: keeps request metadata plus the mcp_request line from src/index.ts.
+[observability]
+enabled = true

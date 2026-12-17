@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: Build script tests
+        run: python3 -m unittest discover -s corpus -v
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+      - name: Install worker dependencies
+        working-directory: cloudflare
+        run: npm ci
+      - name: Type-check the worker
+        working-directory: cloudflare
+        run: npm run typecheck
+      - name: Worker tests
+        working-directory: cloudflare
+        run: npm run test:ci
+
+  archive-build:
+    # The same download and build the weekly refresh runs, against the Legislature's real
+    # archive, stopping short of a deploy. It needs no secrets.
+    name: Build from the real archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: Download the archive
+        run: corpus/fetch.sh "$RUNNER_TEMP/pubinfo"
+      - name: Build the Education Code files
+        run: |
+          python3 corpus/build.py "$RUNNER_TEMP/pubinfo/pubinfo.zip" cloudflare/public \
+            --code EDC --headers "$RUNNER_TEMP/pubinfo/pubinfo.headers"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+      - name: Install worker dependencies
+        working-directory: cloudflare
+        run: npm ci
+      - name: Bundle the worker without deploying
+        working-directory: cloudflare
+        # predeploy is the guard that `npm run deploy` runs before uploading.
+        run: npm run predeploy && npx wrangler deploy --dry-run
