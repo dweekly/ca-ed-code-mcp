@@ -54,7 +54,7 @@ For an MCP client such as Claude Desktop:
     enactment lines: a condition, a date for one subdivision, a pointer to another version,
     or a wording the build has never seen. 305 of 11,704 versions.
   - `read_text` is true when the section's own text speaks about when it starts, stops or is
-    repealed, which the history note does not always repeat. 332 versions.
+    repealed, which the history note does not always repeat. 360 versions.
 - **The Legislature's data keeps some dead text.** Section 17070.53 says it is repealed as
   of January 1, 2016, and is still published as active. Nothing here removes such sections;
   `read_text` is what marks them.
