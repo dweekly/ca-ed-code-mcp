@@ -43,7 +43,8 @@ describe('EdCodeParser', () => {
       
       expect(result).toBeTruthy();
       expect(result?.section).toBe('15278');
-      expect(result?.content).toContain('15278.');
+      // The parser starts content after the section number (see parseSection).
+      expect(result?.content).not.toMatch(/^15278\./);
       expect(result?.content).toContain('bond measure');
       expect(result?.url).toContain('15278');
     });

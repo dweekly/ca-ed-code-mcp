@@ -63,20 +63,19 @@ else
     echo "Response: $RESPONSE"
 fi
 
-# Test 5: Rate limiting headers
+# Test 5: CORS header on a normal response (rate limiting no longer adds headers)
 echo ""
-echo "5. Testing rate limit headers..."
-HEADERS=$(curl -s -I -X POST "$URL" \
+echo "5. Testing response headers..."
+HEADERS=$(curl -s -D - -o /dev/null -X POST "$URL" \
   -H "Accept: text/event-stream" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}' \
   2>&1)
 
-if echo "$HEADERS" | grep -q "X-RateLimit-Limit"; then
-    echo "✅ Passed: Rate limit headers present"
-    echo "$HEADERS" | grep "X-RateLimit"
+if echo "$HEADERS" | grep -qi "access-control-allow-origin"; then
+    echo "✅ Passed: CORS header present"
 else
-    echo "❌ Failed: Rate limit headers missing"
+    echo "❌ Failed: CORS header missing"
 fi
 
 # Test 6: Invalid section
