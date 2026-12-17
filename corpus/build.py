@@ -81,27 +81,59 @@ _DATE = r"(" + "|".join(MONTHS) + r") (\d{1,2}), (\d{4})"
 # A history note is a run of statements separated by two or more spaces, for example
 #   "Amended by Stats. 2026, Ch. 619, Sec. 2.   Effective September 27, 2026.   Inoperative
 #    July 1, 2027, by its own provisions.   Repealed as of January 1, 2028, ..."
-# A date is taken only from a statement that is about the whole section, gives one plain
-# date, and attaches no condition. The optional tail says where the date comes from
-# ("by its own provisions", "pursuant to Section 78084", "by Sec. 9 of Ch. 2").
+# Each statement is sorted into one of three kinds:
+#   * a plain date for the whole section (_PLAIN_STATEMENTS), which fills a date field;
+#   * a routine line that says nothing about when the version applies (_ROUTINE);
+#   * anything else, which sets read_history so the reader is sent to the note.
+# The third kind is the default. A wording this file has never seen is flagged, not ignored.
+#
+# The optional tail of a plain date says where it comes from ("by its own provisions",
+# "pursuant to Section 78084", "by Sec. 9 of Ch. 2").
 _TAIL = r"(?:, (?:by|pursuant to) [^;]*)?\.?$"
 _PLAIN_STATEMENTS = [
-    ("operative_date", re.compile(r"^(?:Section |Deemed )?[Oo]perative (?:on )?" + _DATE + _TAIL)),
+    ("operative_date",
+     re.compile(r"^(?:Section |Deemed |Became )?[Oo]perative (?:on )?" + _DATE + _TAIL)),
     ("inoperative_date", re.compile(r"^(?:Section )?[Ii]noperative (?:on )?" + _DATE + _TAIL)),
     ("repeal_date", re.compile(r"^Repealed (?:as of |on )?" + _DATE + _TAIL)),
 ]
 # "Effective November 6, 2024." alone, or closing a statement such as "Approved in
 # Proposition 2 at the November 5, 2024, election. Effective November 6, 2024."
 _EFFECTIVE = re.compile(r"(?:^|\. )Effective " + _DATE + r"\.?$")
-# Words that make a dated statement depend on something else.
-_HEDGE = re.compile(r"\b(if|unless|until|only|sooner|later|before|after|contingent|condition\w*)\b",
-                    re.IGNORECASE)
-# A statement that says something about when or whether the version applies.
-_TIMING = re.compile(r"operative|repeal|supersed|suspend|resum|applicable|condition|prevailing",
-                     re.IGNORECASE)
-# Statements that use those words without limiting this version: how the section was
-# enacted, and a pointer to the version that follows it.
-_NOT_TIMING = re.compile(r"^(?:Repealed (?:\(in Sec\. [\d.]+\) )?and added\b|See later operative version\b)")
+# Words that make a statement about timing, or make a dated statement depend on something.
+# A plain date or a routine line that also contains one of these is flagged instead.
+_HEDGE = re.compile(
+    r"\b(if|unless|until|only|sooner|later|before|after|contingent|condition\w*|operati\w+|"
+    r"inoperative|repeal\w*|supersed\w*|suspend\w*|resum\w*|applicable|prevail\w*)\b",
+    re.IGNORECASE)
+# Routine lines, each written to match one whole statement. Group 1, where present, is the
+# enacting verb; the words after it are checked against _HEDGE.
+_ROUTINE = [
+    # "Amended by Stats. 1980, Ch. 1059, Sec. 1." and its variants, including the two typos
+    # in the archive ("Enacted to Stats." and "Enacted by Stats,").
+    re.compile(r"^((?:Added|Amended|Enacted|Repealed and added|Repealed \(in Sec\. [\d.]+\) and "
+               r"added|Added by renumbering Section [\d.]+)(?: \(as [^)]*\))?) (?:by|to) "
+               r"Stats[.,] \d{4}, .*$"),
+    # "Added November 8, 1988, by initiative Proposition 98, Sec. 10."
+    re.compile(r"^((?:Added|Amended) " + _DATE + r"), by initiative Proposition \w+.*$"),
+    # Bill number: "(AB 413)", "(SB 1 5x)".
+    re.compile(r"^\([A-Z]{2,4} \d+(?: \d+x)?\)$"),
+    re.compile(r"^Effective " + _DATE + r"\.?$"),
+    re.compile(r"^Approved in Proposition \w+ at the " + _DATE + r", election\."
+               r"(?: Effective " + _DATE + r"\.)?$"),
+    # Where the text came from, or what a term in it refers to.
+    re.compile(r"^(Note: This section was (?:added|amended)) .*$"),
+    re.compile(r"^(Note: Prop\. \w+ is titled) .*$"),
+    re.compile(r"^(Note: In the text,) .*$"),
+    # A pointer to the version that follows this one. Both versions are in the same file,
+    # and the later one carries the operative date.
+    re.compile(r"^(See later operative version)\b.*$"),
+]
+# A section's own text speaking about when it, or the article, chapter or part that holds
+# it, starts, stops or is repealed: "This section shall remain in effect only until January
+# 1, 2016, and as of that date is repealed". The history note does not always repeat this.
+_TEXT_TIMING = re.compile(
+    r"\b[Tt]his (?:section|article|chapter|part|division|title|act|initiative|statute)\b"
+    r"[^.;]{0,160}?\b(?:operative|inoperative|repealed|remains? in effect|ceases? to be)\b")
 
 
 class BuildError(Exception):
@@ -324,24 +356,34 @@ def stated_effective_date(history: str | None) -> str | None:
     return next(iter(dates)) if len(dates) == 1 else None
 
 
+def _is_routine(statement: str) -> bool:
+    for pattern in _ROUTINE:
+        match = pattern.match(statement)
+        if match:
+            rest = statement[match.end(1):] if match.lastindex else ""
+            return not _HEDGE.search(rest)
+    return False
+
+
 def history_dates(history: str | None) -> dict:
     """Read what a history note says about when the version applies.
 
     Returns operative_date, inoperative_date and repeal_date (YYYY-MM-DD or None) for
     statements that give one plain date for the whole section, and read_history, which is
-    True when the note says anything else about when or whether the version applies: a
-    condition, a date for only part of the section, a pointer to a prevailing version, or a
-    wording this function does not understand. `history` must still have its original
-    spacing, because statements are separated by runs of spaces.
+    True when the note holds any statement that is neither such a date nor a known routine
+    line: a condition, a date for only part of the section, a pointer to another version, or
+    a wording this function has never seen. `history` must still have its original spacing,
+    because statements are separated by runs of spaces.
     """
     found: dict[str, set[str]] = {name: set() for name, _ in _PLAIN_STATEMENTS}
     read_history = False
     for statement in re.split(r"\s{2,}", (history or "").strip()):
-        if not statement or not _TIMING.search(statement) or _NOT_TIMING.search(statement):
+        if not statement or _is_routine(statement):
             continue
         for name, pattern in _PLAIN_STATEMENTS:
             match = pattern.match(statement)
-            if match and not _HEDGE.search(statement):
+            # The hedge check covers what follows the date: "..., or sooner as prescribed".
+            if match and not _HEDGE.search(statement[match.end(3):]):
                 found[name].add(_iso(*match.groups()))
                 break
         else:
@@ -353,6 +395,11 @@ def history_dates(history: str | None) -> dict:
         read_history = read_history or len(dates) > 1
     result["read_history"] = read_history
     return result
+
+
+def text_states_timing(text: str) -> bool:
+    """True when a section's own text speaks about when it starts, stops or is repealed."""
+    return bool(_TEXT_TIMING.search(text.replace("\n", " ")))
 
 
 # --------------------------------------------------------------------------------------
@@ -512,6 +559,7 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
                 "id": row_id,
                 "effective_date": effective,
                 **history_dates(raw_history),
+                "read_text": text_states_timing(text),
                 "history": history,
                 "hierarchy": breadcrumb(path),
                 "text": text,
@@ -520,6 +568,8 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
 
     if not sections:
         raise BuildError(f"no sections found for {code}")
+    if not any(node["sections"] for node in nodes.values()):
+        raise BuildError("the table of contents places no section under any heading")
     # Everything Cloudflare will upload from out_dir: this code's section files, its
     # index.json and toc.json, meta.json, and whatever else already sits beside them
     # (the landing page, another code's folder).
@@ -601,6 +651,10 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
                 "versions": len(rows),
                 "sections_with_several_versions": sum(1 for v in sections.values() if len(v) > 1),
                 "versions_without_heading": versions_without_heading,
+                "versions_marked_read_history": sum(
+                    v["read_history"] for group in sections.values() for v in group),
+                "versions_marked_read_text": sum(
+                    v["read_text"] for group in sections.values() for v in group),
                 "toc_nodes": len(nodes),
             }
         },

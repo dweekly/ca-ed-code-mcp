@@ -17,6 +17,25 @@ import sys
 NON_SECTION_FILES = {"index.json", "toc.json"}
 
 
+def _toc_problems(folder: str, code: str, entry: dict, listed: list[str]) -> list[str]:
+    try:
+        with open(os.path.join(folder, "toc.json"), encoding="utf-8") as handle:
+            nodes = json.load(handle)["nodes"]
+        placed = {section for node in nodes for section in node["sections"]}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"{code}: toc.json is missing or unreadable ({error.__class__.__name__})"]
+    found = []
+    if len(nodes) != entry["toc_nodes"]:
+        found.append(f"{code}: meta.json says {entry['toc_nodes']} headings, "
+                     f"toc.json holds {len(nodes)}")
+    # Sections the contents do not place are counted by the build, one version at a time.
+    unplaced = len(set(listed) - placed)
+    if unplaced > entry["versions_without_heading"]:
+        found.append(f"{code}: toc.json places {len(placed)} of {len(listed)} sections; "
+                     f"meta.json allows for {entry['versions_without_heading']} unplaced")
+    return found
+
+
 def problems(out_dir: str) -> list[str]:
     """Reasons `out_dir` is not a complete build. An empty list means it is."""
     try:
@@ -42,6 +61,7 @@ def problems(out_dir: str) -> list[str]:
                          f"index.json lists {len(listed)}")
         if on_disk != set(listed):
             found.append(f"{code}: {len(on_disk ^ set(listed))} section files do not match index.json")
+        found.extend(_toc_problems(folder, code, entry, listed))
     return found
 
 

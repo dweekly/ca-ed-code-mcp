@@ -16,11 +16,16 @@ export interface SectionVersion {
   inoperative_date: string | null;
   repeal_date: string | null;
   /**
-   * True when the history note says something about when or whether the version applies
-   * that the dates above do not capture: a condition, a date for part of the section, a
-   * pointer to a prevailing version.
+   * True when the history note holds anything besides plain dates and routine enactment
+   * lines: a condition, a date for part of the section, a pointer to another version, or
+   * a wording the build has never seen.
    */
   read_history: boolean;
+  /**
+   * True when the section's own text speaks about when it, or the article, chapter or
+   * part holding it, starts, stops or is repealed.
+   */
+  read_text: boolean;
   history: string;
   /** Headings from the top of the code down to this section's article. */
   hierarchy: string[];
@@ -85,9 +90,9 @@ export function longDate(iso: string): string {
 }
 
 /**
- * Plain statements about whether a version applies on `today` (YYYY-MM-DD), drawn only from
- * its dates and history note. An empty list means nothing in the data points away from it
- * applying; it is not a finding that the version is the one in force.
+ * Plain statements about whether a version applies on `today` (YYYY-MM-DD), drawn from its
+ * dates and the two flags the build sets. An empty list means the build found nothing that
+ * points away from it applying; it is not a finding that the version is the one in force.
  */
 export function versionStatus(version: SectionVersion, today: string): string[] {
   const status: string[] = [];
@@ -115,6 +120,12 @@ export function versionStatus(version: SectionVersion, today: string): string[] 
     status.push(
       'Its history note says more about when or whether it applies than these dates show. ' +
         'Read the note.'
+    );
+  }
+  if (version.read_text) {
+    status.push(
+      'Its own text speaks about when it starts, stops or is repealed. Read the text for ' +
+        'those terms.'
     );
   }
   return status;

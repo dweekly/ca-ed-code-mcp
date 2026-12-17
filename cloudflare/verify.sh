@@ -47,13 +47,14 @@ check "section 44000 status" "$(curl -sS -m 30 -o "$tmp/44000.json" -w '%{http_c
 check "section 44000 number" "$(json "$tmp/44000.json" 'd["section"]')" 44000
 check "section 44000 has text" "$(json "$tmp/44000.json" 'len(d["versions"][0]["text"]) > 20')" True
 check "section 44000 has a history note" "$(json "$tmp/44000.json" 'len(d["versions"][0]["history"]) > 5')" True
-check "section 44000 carries the date fields" "$(json "$tmp/44000.json" 'sorted(k for k in d["versions"][0] if k.endswith("_date") or k == "read_history")')" "['effective_date', 'inoperative_date', 'operative_date', 'read_history', 'repeal_date']"
+check "section 44000 carries the date fields" "$(json "$tmp/44000.json" 'sorted(k for k in d["versions"][0] if k.endswith("_date") or k.startswith("read_"))')" "['effective_date', 'inoperative_date', 'operative_date', 'read_history', 'read_text', 'repeal_date']"
 check "a section number with a decimal is served" "$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$BASE/edc/44238.5.json")" 200
 
 check "index.json status" "$(curl -sS -m 30 -o "$tmp/index.json" -w '%{http_code}' "$BASE/edc/index.json")" 200
 check "index.json matches meta.json" "$(json "$tmp/index.json" 'len(d["sections"])')" "$sections"
 check "toc.json status" "$(curl -sS -m 30 -o "$tmp/toc.json" -w '%{http_code}' "$BASE/edc/toc.json")" 200
 check "toc.json has headings" "$(json "$tmp/toc.json" 'len(d["nodes"]) > 100')" True
+check "toc.json places the sections under headings" "$(json "$tmp/toc.json" 'len({s for n in d["nodes"] for s in n["sections"]})')" "$sections"
 
 check "missing section is a 404" "$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$BASE/edc/999999999.json")" 404
 check "CORS header on a section" "$(curl -sS -m 30 -D - -o /dev/null "$BASE/edc/44000.json" | tr -d '\r' | awk 'tolower($1)=="access-control-allow-origin:"{print $2}')" "*"

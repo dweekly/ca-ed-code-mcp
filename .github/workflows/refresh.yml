@@ -1,6 +1,7 @@
 name: Refresh from the Legislature's archive
 
-# Downloads the Legislature's bulk archive, rebuilds the static files and deploys them.
+# Downloads the Legislature's bulk archive, rebuilds the static files, deploys them, and
+# commits one line about the publish to corpus/publish-log.jsonl.
 # Needs two repository secrets: CLOUDFLARE_API_TOKEN (permission to edit Workers scripts on
 # the account) and CLOUDFLARE_ACCOUNT_ID.
 
@@ -16,8 +17,10 @@ on:
         type: boolean
         default: false
 
+# Write access is for the publish record committed at the end. The commit is also the
+# repository activity GitHub requires within every 60 days to keep this schedule enabled.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: refresh
@@ -126,3 +129,15 @@ jobs:
             sleep 20
           done
           exit 1
+
+      - name: Record the publish
+        if: steps.fetch.outputs.status == 'downloaded'
+        run: |
+          python3 corpus/record_publish.py cloudflare/public/meta.json corpus/publish-log.jsonl
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add corpus/publish-log.jsonl
+          git commit -m "chore: record the publish of $(date -u +%F)"
+          # Someone may have pushed while this job ran.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

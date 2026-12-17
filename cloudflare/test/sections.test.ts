@@ -18,6 +18,7 @@ function version(overrides: Partial<SectionVersion> = {}): SectionVersion {
     inoperative_date: null,
     repeal_date: null,
     read_history: false,
+    read_text: false,
     history: 'Amended by Stats. 2019, Ch. 1, Sec. 1.',
     hierarchy: ['TITLE 1. GENERAL', 'CHAPTER 3. English Learners'],
     text: 'The rule.',
@@ -114,6 +115,13 @@ describe('versionStatus', () => {
     expect(versionStatus(version({ read_history: true }), '2026-12-17')).toEqual([
       'Its history note says more about when or whether it applies than these dates show. ' +
         'Read the note.'
+    ]);
+  });
+
+  it('points at the text when the text speaks about its own timing', () => {
+    expect(versionStatus(version({ read_text: true }), '2026-12-17')).toEqual([
+      'Its own text speaks about when it starts, stops or is repealed. Read the text for ' +
+        'those terms.'
     ]);
   });
 });

@@ -4,11 +4,12 @@ Stack-ranked. The top item is what to do next.
 
 ## Next
 
-- **Keep the weekly job alive.** GitHub disables scheduled workflows in a public repository
-  after 60 days without repository activity
-  ([GitHub docs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)).
-  This repository is quiet for longer than that. Options: have the refresh job commit a small
-  record of each publish, or move the schedule to a timer on a home server.
+- **Add the two deploy secrets and confirm the weekly job stays enabled.** The refresh job
+  needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It commits a publish record on
+  every run, which is expected to count as the repository activity GitHub requires every 60
+  days ([GitHub docs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)).
+  GitHub does not define "activity", so this is unproven until the job is still running
+  after a quiet 60 days.
 - **Make the rate limit on `/sse` work.** The Workers Rate Limiting binding is accepted on the
   free plan but did not limit anything in production on 2026-12-17: 352 requests in 80 seconds
   from one address, against a limit of 60 a minute, all succeeded. Find out why or replace it.
@@ -30,11 +31,17 @@ Shortcuts taken at prototype stage.
 - `CACHE` and `RATE_LIMIT`, two Workers KV namespaces the old design used, still exist in the
   Cloudflare account and are no longer bound to anything.
 - `operative_date`, `inoperative_date` and `repeal_date` come from pattern matching on the
-  history note. In the December 2026 archive the patterns read 29 wordings that state one
-  plain date and set `read_history` on the other 98 that speak about operation, repeal or
-  conditions. A new plain wording would be marked `read_history` until a pattern is added,
-  and a note that limits a version without using any of the words the build looks for
-  would not be marked at all.
+  history note. Any statement that is neither a plain date nor one of the routine lines
+  listed in `corpus/build.py` sets `read_history`, so a new wording is flagged, not missed.
+  The list of routine lines was built from the Education Code's notes in the December 2026
+  archive. Other codes use more wordings ("Enacted 1872." alone appears 1,000 times) and
+  would be over-flagged until the list grows.
+- `read_text` is a search for a section speaking about its own operation or repeal. It does
+  not flag the other sections of an article or chapter that one section sunsets, and it does
+  not flag dates that apply to one subdivision. Carrying a sunset down from the section that
+  states it to the sections it covers would need the table of contents.
+- The archive keeps sections that are repealed by their own terms (17070.53). Nothing
+  compares a section's stated end date with today's date.
 - `fetchedAt` in the MCP tool's result is kept for callers of the earlier scraper and holds
   the archive's rebuild time. Remove it when the MCP transport is reworked.
 - Tables are flattened to one line per row with ` | ` between cells. Spanning cells lose

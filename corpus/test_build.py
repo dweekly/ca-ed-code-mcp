@@ -13,6 +13,7 @@ import zipfile
 
 import build
 import check_built
+import record_publish
 
 NS = 'xmlns:caml="http://lc.ca.gov/legalservices/schemas/caml.1#"'
 STAMP = "2026-12-11 01:00:00"
@@ -260,6 +261,12 @@ class Refusals(BuildCase):
             self.run_build(good_archive(), file_limit=5)
         self.assertIn("6 files exceeds the static file limit of 5", str(raised.exception))
 
+    def test_table_of_contents_that_places_no_section(self):
+        archive = Archive()
+        archive.node("1", 1, 1, "TITLE 1. GENERAL PROVISIONS [1. - 400.]")
+        archive.section("EDC1.19761010", "1.", caml("<p>x</p>"), path="9.9")
+        self.assert_refused(archive, "places no section under any heading")
+
     def test_code_missing_from_archive(self):
         archive = good_archive()
         with self.assertRaises(build.BuildError):
@@ -340,6 +347,12 @@ class HistoryDates(unittest.TestCase):
         self.assertEqual(dates, {"operative_date": None, "inoperative_date": "2029-03-15",
                                  "repeal_date": "2030-01-01", "read_history": False})
 
+    def test_past_tense_operative_wording(self):
+        dates = build.history_dates(
+            "Became operative on July 1, 2000, pursuant to Sec. 13 of Ch. 1078.")
+        self.assertEqual(dates["operative_date"], "2000-07-01")
+        self.assertFalse(dates["read_history"])
+
     def test_timing_statements_without_one_plain_date_point_at_the_note(self):
         for note in (
             "Conditionally operative as prescribed by its own provisions.",
@@ -361,6 +374,18 @@ class HistoryDates(unittest.TestCase):
             "See the prevailing Section 17250.25 (added by Stats. 2022, Ch. 300).",
             "Superseded on operative date of amendment by Stats. 2023, Ch. 48.",
             "Applicable from January 1, 2019, by Sec. 9 of Ch. 2.",
+            # None of these uses a word about operation, repeal or conditions that an
+            # earlier version of the build looked for. They are flagged because they are
+            # not on the list of routine lines.
+            "Operation contingent upon funding, as described in Sec. 5 of Ch. 621.",
+            "Implementation contingent upon funding, as prescribed by Sec. 6 of Ch. 1126.",
+            "Note: See provision in Section 78218 making operation contingent upon funding.",
+            "Note: This section provides for delayed operation of Chapter 4.5, commencing "
+            "with Section 95010.",
+            "See identical section added by Stats. 2000, Ch. 1021.",
+            "See same-numbered section in Article 9, as added by Stats. 1989, Ch. 82.",
+            "Amended by Stats. 2016, Ch. 470, Sec. 12, operative July 1, 2017.",
+            "A sentence in a form the Legislature has never used before.",
         ):
             dates = build.history_dates(note)
             self.assertTrue(dates["read_history"], note)
@@ -373,6 +398,14 @@ class HistoryDates(unittest.TestCase):
                      "Repealed and added by Stats. 1996, Ch. 277, Sec. 2.   Effective July 1, 1996.",
                      "Repealed (in Sec. 2) and added by Stats. 2026, Ch. 619, Sec. 3.",
                      "See later operative version added by Sec. 3 of Stats. 2026, Ch. 619.",
+                     "See later operative version, as amended by Sec. 4 of Stats. 2025, Ch. 7.",
+                     "Added by Stats. 2024, Ch. 81, Sec. 28.   (AB 247)   Approved in "
+                     "Proposition 2 at the November 5, 2024, election. Effective November 6, 2024.",
+                     "Added November 8, 1988, by initiative Proposition 98, Sec. 10.",
+                     "Amended (as added by Stats. 2024, Ch. 642, Sec. 2) by Stats. 2025, Ch. 483, "
+                     "Sec. 2.   (SB 1 5x)",
+                     "Added by renumbering Section 45 by Stats. 1998, Ch. 914, Sec. 5.",
+                     "Note: This section was amended in Prop. 58 on Nov. 8, 2016.",
                      None):
             self.assertEqual(build.history_dates(note),
                              {"operative_date": None, "inoperative_date": None,
@@ -398,6 +431,28 @@ class HistoryDates(unittest.TestCase):
             build._unescape("bad \\q escape")
 
 
+class TextTiming(unittest.TestCase):
+    def test_text_that_speaks_about_its_own_timing(self):
+        for text in (
+            "This section shall remain in effect only until January 1, 2016, and as of that "
+            "date is repealed, unless a later enacted statute deletes or extends that date.",
+            "(c) This section shall become operative on July 1, 2025.",
+            "This article shall be operative only to the extent that federal funds are made "
+            "available.",
+            "(b) (2) Pursuant to that review, this section is repealed on January 1, 2019.",
+            "The provisions of this chapter shall become\ninoperative on July 1, 2030.",
+        ):
+            self.assertTrue(build.text_states_timing(text), text)
+
+    def test_ordinary_text(self):
+        for text in (
+            "Definitions govern the construction of this part.",
+            "This section applies to charter schools. A report is due by July 1, 2027.",
+            "The governing board shall adopt a policy. Any policy is operative on adoption.",
+        ):
+            self.assertFalse(build.text_states_timing(text), text)
+
+
 class DeployGuard(BuildCase):
     def test_complete_build_passes(self):
         self.run_build(good_archive())
@@ -414,6 +469,37 @@ class DeployGuard(BuildCase):
         self.run_build(good_archive())
         os.remove(os.path.join(self.out, "edc", "313.json"))
         self.assertIn("1 section files do not match index.json", check_built.problems(self.out)[0])
+
+    def test_missing_table_of_contents_is_refused(self):
+        self.run_build(good_archive())
+        os.remove(os.path.join(self.out, "edc", "toc.json"))
+        self.assertIn("toc.json is missing", check_built.problems(self.out)[0])
+
+    def test_table_of_contents_that_places_no_sections_is_refused(self):
+        self.run_build(good_archive())
+        path = os.path.join(self.out, "edc", "toc.json")
+        toc = self.read("edc/toc.json")
+        for node in toc["nodes"]:
+            node["sections"] = []
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(toc, handle)
+        self.assertIn("places 0 of 2 sections", check_built.problems(self.out)[0])
+
+    def test_publish_record(self):
+        meta = self.run_build(good_archive(), headers={"etag": '"abc"', "last_modified": "x"},
+                              now=datetime.datetime(2026, 12, 17, tzinfo=datetime.timezone.utc))
+        log = os.path.join(self.tmp, "log.jsonl")
+        for _ in range(2):
+            self.assertEqual(record_publish.main([os.path.join(self.out, "meta.json"), log]), 0)
+        with open(log, encoding="utf-8") as handle:
+            lines = [json.loads(line) for line in handle]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], {
+            "published_at": "2026-12-17T00:00:00Z", "archive_last_modified": "x",
+            "archive_etag": '"abc"',
+            "codes": {"EDC": {"sections": 2, "versions": 3, "versions_marked_read_history": 0,
+                              "versions_marked_read_text": 0}}})
+        self.assertEqual(meta["codes"]["EDC"]["versions_marked_read_text"], 0)
 
 
 class SectionOrder(unittest.TestCase):

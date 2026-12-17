@@ -49,9 +49,18 @@ For an MCP client such as Claude Desktop:
   `inoperative_date` and `repeal_date` with today's date. The MCP tool does this comparison
   and prints a status line.
 - **A `null` date is not a promise.** The dates are filled only when the history note states
-  one plain date for the whole section. When `read_history` is true, the note says something
-  the dates do not capture: a condition, a date for one subdivision, a pointer to a prevailing
-  version. 275 of 11,704 versions are marked this way.
+  one plain date for the whole section. Two flags cover the rest:
+  - `read_history` is true when the note holds anything besides plain dates and routine
+    enactment lines: a condition, a date for one subdivision, a pointer to another version,
+    or a wording the build has never seen. 305 of 11,704 versions.
+  - `read_text` is true when the section's own text speaks about when it starts, stops or is
+    repealed, which the history note does not always repeat. 332 versions.
+- **The Legislature's data keeps some dead text.** Section 17070.53 says it is repealed as
+  of January 1, 2016, and is still published as active. Nothing here removes such sections;
+  `read_text` is what marks them.
+- **The flags have limits.** A sunset written in one section for its whole article ("This
+  article shall remain in effect only until...") is flagged on that section only, not on
+  its neighbors. A date that applies to one subdivision or one reporting duty is not flagged.
 - **The copy can be up to a week old, or older if the refresh job stops.** `source` in every
   file says which archive it came from. The MCP tool warns when the archive is over 21 days old.
 
@@ -72,6 +81,7 @@ A section file looks like this:
       "inoperative_date": "2027-07-01",
       "repeal_date": "2028-01-01",
       "read_history": false,
+      "read_text": true,
       "history": "Amended by Stats. 2026, Ch. 619, Sec. 2. (AB 2555) Effective September 27, 2026. Inoperative July 1, 2027, by its own provisions. ...",
       "hierarchy": ["TITLE 1. GENERAL EDUCATION CODE PROVISIONS", "..."],
       "text": "(a) Each school district that has one or more pupils who are English learners ..."
@@ -103,8 +113,10 @@ column is empty and the note states one. `operative_date`, `inoperative_date` an
    limit, or a sharp fall in the number of sections.
 4. `npm run deploy` uploads `cloudflare/public/` as static files with the worker in
    `cloudflare/src/`. The worker runs only for `/sse`.
-5. `.github/workflows/refresh.yml` runs steps 2 to 4 every Monday, then runs
-   `cloudflare/verify.sh` against the live site.
+5. `.github/workflows/refresh.yml` runs steps 2 to 4 every Monday, runs
+   `cloudflare/verify.sh` against the live site, and commits one line about the publish to
+   `corpus/publish-log.jsonl`. That commit also keeps the schedule alive: GitHub disables
+   scheduled workflows in a public repository after 60 days without activity.
 
 ## Develop
 
