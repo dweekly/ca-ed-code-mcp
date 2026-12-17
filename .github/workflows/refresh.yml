@@ -47,22 +47,35 @@ jobs:
 
       - name: Read what is live
         id: live
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
-          # 200: compare against it. 404: nothing published yet. Anything else: stop, because
-          # without the live section count the build cannot detect a sharp fall.
-          status=$(curl -sS -m 30 -o live-meta.json -w '%{http_code}' "$SITE_URL/meta.json")
-          if [ "$status" = "404" ]; then
-            echo '{}' > live-meta.json
-          elif [ "$status" != "200" ]; then
-            echo "::error::$SITE_URL/meta.json returned HTTP $status"
+          # The live meta.json gives the archive ETag (to skip an unchanged archive) and the
+          # section count (so the build can detect a sharp fall). If it cannot be read, a
+          # scheduled run stops. A forced manual run continues without those two checks,
+          # which is how the first publish happens.
+          status=$(curl -sS -m 30 -o live-meta.json -w '%{http_code}' "$SITE_URL/meta.json" || true)
+          if python3 - "$status" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          try:
+              if sys.argv[1] != "200":
+                  raise ValueError("not HTTP 200")
+              meta = json.load(open("live-meta.json"))
+              etag = meta["source"]["archive_etag"]
+              sections = int(meta["codes"]["EDC"]["sections"])
+          except (ValueError, KeyError, TypeError):
+              sys.exit(1)
+          print(f"etag={etag}")
+          print(f"sections={sections}")
+          PY
+          then
+            echo "read the live meta.json"
+          elif [ "$FORCE" = "true" ]; then
+            echo "::warning::Could not read $SITE_URL/meta.json (HTTP $status); continuing because force is set."
+          else
+            echo "::error::Could not read $SITE_URL/meta.json (HTTP $status). Re-run with force to publish anyway."
             exit 1
           fi
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          meta = json.load(open("live-meta.json"))
-          print("etag=" + (meta.get("source", {}).get("archive_etag") or ""))
-          print("sections=" + str(meta.get("codes", {}).get("EDC", {}).get("sections") or ""))
-          PY
 
       - name: Download the archive if it changed
         id: fetch
@@ -98,7 +111,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy
+        run: npm run deploy
 
       - name: Verify the live site
         if: steps.fetch.outputs.status == 'downloaded'
@@ -106,8 +119,9 @@ jobs:
           ARCHIVE_ETAG: ${{ steps.fetch.outputs.etag }}
         run: |
           # A new deploy takes a few seconds to reach every location, so allow some retries.
+          built_at=$(python3 -c 'import json; print(json.load(open("cloudflare/public/meta.json"))["built_at"])')
           for attempt in 1 2 3 4 5; do
-            if cloudflare/verify.sh "$SITE_URL" "$ARCHIVE_ETAG"; then exit 0; fi
+            if cloudflare/verify.sh "$SITE_URL" "$ARCHIVE_ETAG" "$built_at"; then exit 0; fi
             echo "verification attempt $attempt failed; waiting 20 seconds"
             sleep 20
           done

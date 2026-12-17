@@ -11,12 +11,16 @@ export interface SectionVersion {
   id: string;
   /** YYYY-MM-DD, or null for older enactments that carry no date. */
   effective_date: string | null;
-  /** Dates stated outright in the history note, YYYY-MM-DD. */
+  /** Dates the history note states plainly for the whole section, YYYY-MM-DD. */
   operative_date: string | null;
   inoperative_date: string | null;
   repeal_date: string | null;
-  /** True when the history note makes the version depend on a condition. */
-  conditional: boolean;
+  /**
+   * True when the history note says something about when or whether the version applies
+   * that the dates above do not capture: a condition, a date for part of the section, a
+   * pointer to a prevailing version.
+   */
+  read_history: boolean;
   history: string;
   /** Headings from the top of the code down to this section's article. */
   hierarchy: string[];
@@ -53,7 +57,7 @@ const MONTHS = [
 
 /**
  * Turn what a caller typed into the section number used in file names, or null if it is not
- * one. Accepts "44237.5", "44237.5.", "§ 44237.5" and "Section 44237.5".
+ * one. Accepts "44238.5", "44238.5.", "§ 44238.5" and "Section 44238.5".
  */
 export function normalizeSection(input: unknown): string | null {
   if (typeof input !== 'string' && typeof input !== 'number') return null;
@@ -82,8 +86,8 @@ export function longDate(iso: string): string {
 
 /**
  * Plain statements about whether a version applies on `today` (YYYY-MM-DD), drawn only from
- * its dates. An empty list means no date in the data points away from it applying; it is not
- * a finding that the version is the one in force.
+ * its dates and history note. An empty list means nothing in the data points away from it
+ * applying; it is not a finding that the version is the one in force.
  */
 export function versionStatus(version: SectionVersion, today: string): string[] {
   const status: string[] = [];
@@ -107,8 +111,11 @@ export function versionStatus(version: SectionVersion, today: string): string[] 
         : `REPEALED as of ${longDate(version.repeal_date)}.`
     );
   }
-  if (version.conditional) {
-    status.push('Depends on a condition described in its history note.');
+  if (version.read_history) {
+    status.push(
+      'Its history note says more about when or whether it applies than these dates show. ' +
+        'Read the note.'
+    );
   }
   return status;
 }

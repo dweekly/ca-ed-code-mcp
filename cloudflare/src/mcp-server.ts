@@ -9,6 +9,12 @@ import { SectionFile, formatSection, normalizeSection } from './sections';
 /** Law code this worker serves, and the folder its files live in under ./public. */
 const CODE_PATH = 'edc';
 
+/** An HTTP date as ISO 8601, or null when it is missing or not a date. */
+function isoTime(httpDate: string | null): string | null {
+  const time = httpDate ? Date.parse(httpDate) : NaN;
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
+}
+
 export class MCPServer {
   /** What the last fetch_ed_code call found, for request logging. */
   lastLookup?: { found: boolean; versions?: number };
@@ -67,7 +73,7 @@ export class MCPServer {
           properties: {
             section: {
               type: 'string',
-              description: "The Ed Code section number (e.g., '15278', '44237.5')"
+              description: "The Ed Code section number (e.g., '15278', '44238.5')"
             }
           },
           required: ['section']
@@ -131,7 +137,10 @@ export class MCPServer {
         title: `California ${file.code_name} section ${file.section}`,
         url: file.url,
         versions: file.versions.length,
-        archiveLastModified: file.source.archive_last_modified
+        archiveLastModified: file.source.archive_last_modified,
+        // The scraper this replaced returned the ISO time it read the Legislature's page.
+        // The nearest true equivalent now is when the Legislature rebuilt the archive.
+        fetchedAt: isoTime(file.source.archive_last_modified)
       }
     };
   }

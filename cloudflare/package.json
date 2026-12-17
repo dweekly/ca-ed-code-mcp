@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "wrangler dev",
+    "predeploy": "python3 ../corpus/check_built.py public",
     "deploy": "wrangler deploy",
     "test": "vitest",
     "test:ci": "vitest run",

@@ -12,6 +12,7 @@ import unittest
 import zipfile
 
 import build
+import check_built
 
 NS = 'xmlns:caml="http://lc.ca.gov/legalservices/schemas/caml.1#"'
 STAMP = "2026-12-11 01:00:00"
@@ -149,6 +150,31 @@ class GoodBuild(BuildCase):
         self.assertIsNone(new["inoperative_date"])
         self.assertIn("Operative July 1, 2027", new["history"])
 
+    def test_effective_date_comes_from_the_note_when_the_column_is_empty(self):
+        archive = good_archive()
+        archive.section("EDC101400.20248128", "101400.", caml("<p>Bond act.</p>"),
+                        history=("Added by Stats. 2024, Ch. 81, Sec. 28.   (AB 247)   Approved in "
+                                 "Proposition 2 at the November 5, 2024, election. "
+                                 "Effective November 6, 2024."))
+        self.run_build(archive)
+        self.assertEqual(self.read("edc/101400.json")["versions"][0]["effective_date"],
+                         "2024-11-06")
+
+    def test_index_follows_the_table_of_contents_not_numeric_order(self):
+        archive = Archive()
+        archive.node("1", 1, 1, "PART 1. First [14002. - 14003.]")
+        archive.node("2", 1, 2, "PART 2. Second [100. - 200.]")
+        # The Legislature's order here is neither integer-parts nor decimal order.
+        for order, number in enumerate(["14002", "14002.05", "14002.1", "14002.9", "14002.10"]):
+            archive.section(f"EDC{number}.1", number + ".", caml("<p>x</p>"), path="1", order=order)
+        archive.section("EDC150.1", "150.", caml("<p>x</p>"), path="2", order=1)
+        # Not placed under any heading that exists: listed after everything else.
+        archive.section("EDC7.1", "7.", caml("<p>x</p>"), path="9.9", order=1)
+        meta = self.run_build(archive)
+        self.assertEqual(self.read("edc/index.json")["sections"],
+                         ["14002", "14002.05", "14002.1", "14002.9", "14002.10", "150", "7"])
+        self.assertEqual(meta["codes"]["EDC"]["versions_without_heading"], 1)
+
     def test_rebuild_replaces_the_previous_files(self):
         self.run_build(good_archive())
         smaller = Archive()
@@ -191,6 +217,17 @@ class Refusals(BuildCase):
         archive.section("EDC5.19761010", "5.", caml("<p>&lt;p&gt;double escaped&lt;/p&gt;</p>"))
         self.assert_refused(archive, "markup survived conversion")
 
+    def test_escaped_markup_of_any_tag_name(self):
+        for body in ("See &lt;i&gt;this&lt;/i&gt;.", "&lt;h1&gt;Title&lt;/h1&gt;",
+                     "&lt;unknown attr=\"1\"&gt;x&lt;/unknown&gt;", "line&lt;br/&gt;break",
+                     "&lt;caml:Fraction&gt;"):
+            with self.assertRaises(build.BuildError, msg=body) as raised:
+                build.caml_to_text(caml(f"<p>{body}</p>"))
+            self.assertIn("markup survived conversion", str(raised.exception))
+        # A bare less-than sign in running text is not markup.
+        self.assertEqual(build.caml_to_text(caml("<p>if a &lt; b and c &gt; d</p>")),
+                         "if a < b and c > d")
+
     def test_missing_text_file(self):
         archive = good_archive()
         archive.section("EDC5.19761010", "5.", caml("<p>x</p>"))
@@ -213,6 +250,15 @@ class Refusals(BuildCase):
 
     def test_too_many_files_for_the_static_limit(self):
         self.assert_refused(good_archive(), "exceeds the static file limit of 4", file_limit=4)
+
+    def test_files_beside_the_code_folder_count_toward_the_limit(self):
+        # 2 sections + index + toc + meta = 5 fits a limit of 5 until a landing page is added.
+        self.run_build(good_archive(), file_limit=5)
+        with open(os.path.join(self.out, "index.html"), "w") as handle:
+            handle.write("landing page")
+        with self.assertRaises(build.BuildError) as raised:
+            self.run_build(good_archive(), file_limit=5)
+        self.assertIn("6 files exceeds the static file limit of 5", str(raised.exception))
 
     def test_code_missing_from_archive(self):
         archive = good_archive()
@@ -259,38 +305,92 @@ class TextConversion(unittest.TestCase):
 
 
 class HistoryDates(unittest.TestCase):
+    """Every note below is a wording found in the December 2026 archive."""
+
     def test_inoperative_is_not_read_as_operative(self):
         dates = build.history_dates("Inoperative July 1, 2027, by its own provisions.")
         self.assertIsNone(dates["operative_date"])
         self.assertEqual(dates["inoperative_date"], "2027-07-01")
+        self.assertFalse(dates["read_history"])
 
     def test_operative_wordings(self):
-        for note in ("Operative July 1, 2027, by its own provisions.",
+        for note in ("Operative July 1, 2027.",
+                     "Operative July 1, 2027, by its own provisions.",
                      "Section operative July 1, 2027, pursuant to Section 5.",
                      "Deemed operative July 1, 2027, by Sec. 9 of Ch. 2.",
                      "Operative on July 1, 2027, pursuant to Section 5."):
-            self.assertEqual(build.history_dates(note)["operative_date"], "2027-07-01", note)
-
-    def test_notes_without_a_stated_date_give_none(self):
-        for note in ("See later operative version added by Sec. 3 of Stats. 2026, Ch. 619.",
-                     "Conditionally operative as prescribed by its own provisions.",
-                     "Operative only if the condition in Sec. 4 of Ch. 9 is satisfied on or "
-                     "before January 1, 2030.",
-                     None):
             dates = build.history_dates(note)
-            self.assertIsNone(dates["operative_date"], note)
-            self.assertIsNone(dates["repeal_date"], note)
+            self.assertEqual(dates["operative_date"], "2027-07-01", note)
+            self.assertFalse(dates["read_history"], note)
 
-    def test_conditional_notes_are_flagged(self):
-        self.assertTrue(build.history_dates(
-            "Repealed conditionally pursuant to Section 9 (if it becomes operative).")["conditional"])
-        self.assertTrue(build.history_dates(
-            "Operative only if the condition in Sec. 4 is satisfied.")["conditional"])
-        self.assertFalse(build.history_dates("Enacted by Stats. 1976, Ch. 1010.")["conditional"])
+    def test_repeal_and_inoperative_wordings(self):
+        for note in ("Repealed as of January 1, 2030, by its own provisions.",
+                     "Repealed January 1, 2030, pursuant to Section 78084.",
+                     "Repealed as of January 1, 2030, pursuant to Sec. 4.5."):
+            self.assertEqual(build.history_dates(note)["repeal_date"], "2030-01-01", note)
+        for note in ("Section inoperative July 1, 2046.", "Inoperative July 1, 2046.",
+                     "Inoperative July 1, 2046, pursuant to Section 78084."):
+            self.assertEqual(build.history_dates(note)["inoperative_date"], "2046-07-01", note)
+
+    def test_statements_are_read_one_at_a_time(self):
+        dates = build.history_dates(
+            "Added by Stats. 2022, Ch. 54, Sec. 27.   (AB 183)   Effective June 30, 2022.   "
+            "Inoperative March 15, 2029, pursuant to Section 78084.   "
+            "Repealed January 1, 2030, pursuant to Section 78084.")
+        self.assertEqual(dates, {"operative_date": None, "inoperative_date": "2029-03-15",
+                                 "repeal_date": "2030-01-01", "read_history": False})
+
+    def test_timing_statements_without_one_plain_date_point_at_the_note(self):
+        for note in (
+            "Conditionally operative as prescribed by its own provisions.",
+            "Repealed conditionally pursuant to Section 9 (if it becomes operative).",
+            "Operative only if the condition in Sec. 4 of Ch. 9 is satisfied on or before "
+            "January 1, 2030.",
+            "Section inoperative July 1, 2046, or sooner as prescribed in subd. (c).",
+            "Repealed on or before January 1, 2047, by its own provisions.",
+            "Subdivision (c) inoperative July 1, 2030, by its own provisions.",
+            "Inoperative on July 1, 2030, and will resume operation on July 1, 2031, by its "
+            "own provisions.",
+            "Operative after November 3, 2020, pursuant to Sec. 3 of Ch. 9.",
+            "Operative July 1, 2015, pursuant to earlier satisfaction of condition in Sec. 9 "
+            "of Ch. 2.",
+            "Note: Operational condition applies to Article 10, commencing with Section 33430.",
+            "See ongoing operational condition prescribed in Section 79227.",
+            "Adding action may become inoperative under conditions prescribed by Stats. 2014, "
+            "Ch. 47, Sec. 9.",
+            "See the prevailing Section 17250.25 (added by Stats. 2022, Ch. 300).",
+            "Superseded on operative date of amendment by Stats. 2023, Ch. 48.",
+            "Applicable from January 1, 2019, by Sec. 9 of Ch. 2.",
+        ):
+            dates = build.history_dates(note)
+            self.assertTrue(dates["read_history"], note)
+            self.assertEqual([dates["operative_date"], dates["inoperative_date"],
+                              dates["repeal_date"]], [None, None, None], note)
+
+    def test_ordinary_notes_do_not_point_at_the_note(self):
+        for note in ("Enacted by Stats. 1976, Ch. 1010.",
+                     "Amended by Stats. 2026, Ch. 619, Sec. 2.   Effective September 27, 2026.",
+                     "Repealed and added by Stats. 1996, Ch. 277, Sec. 2.   Effective July 1, 1996.",
+                     "Repealed (in Sec. 2) and added by Stats. 2026, Ch. 619, Sec. 3.",
+                     "See later operative version added by Sec. 3 of Stats. 2026, Ch. 619.",
+                     None):
+            self.assertEqual(build.history_dates(note),
+                             {"operative_date": None, "inoperative_date": None,
+                              "repeal_date": None, "read_history": False}, note)
 
     def test_two_different_dates_of_one_kind_give_none(self):
-        dates = build.history_dates("Operative July 1, 2027. Operative January 1, 2028.")
+        dates = build.history_dates("Operative July 1, 2027.   Operative January 1, 2028.")
         self.assertIsNone(dates["operative_date"])
+        self.assertTrue(dates["read_history"])
+
+    def test_stated_effective_date(self):
+        self.assertEqual(build.stated_effective_date(
+            "Added by Stats. 2022, Ch. 54.   Effective June 30, 2022."), "2022-06-30")
+        self.assertIsNone(build.stated_effective_date("Enacted by Stats. 1976, Ch. 1010."))
+        self.assertIsNone(build.stated_effective_date(
+            "Effective June 30, 2022.   Effective July 1, 2023."))
+        self.assertIsNone(build.stated_effective_date(
+            "Effective on the fifth day after the Secretary of State files the statement."))
 
     def test_escaped_newline_in_a_field_is_decoded(self):
         self.assertEqual(build._unescape("a.\\n   b"), "a.\n   b")
@@ -298,11 +398,29 @@ class HistoryDates(unittest.TestCase):
             build._unescape("bad \\q escape")
 
 
+class DeployGuard(BuildCase):
+    def test_complete_build_passes(self):
+        self.run_build(good_archive())
+        self.assertEqual(check_built.problems(self.out), [])
+        self.assertEqual(check_built.main([self.out]), 0)
+
+    def test_checkout_without_a_build_is_refused(self):
+        os.makedirs(self.out)
+        with open(os.path.join(self.out, "index.html"), "w") as handle:
+            handle.write("landing page")
+        self.assertEqual(check_built.main([self.out]), 1)
+
+    def test_missing_section_file_is_refused(self):
+        self.run_build(good_archive())
+        os.remove(os.path.join(self.out, "edc", "313.json"))
+        self.assertIn("1 section files do not match index.json", check_built.problems(self.out)[0])
+
+
 class SectionOrder(unittest.TestCase):
-    def test_numeric_order(self):
-        sections = ["44237.5", "313", "49423.5.1", "49423.5", "44237", "1000"]
-        self.assertEqual(sorted(sections, key=build.section_key),
-                         ["313", "1000", "44237", "44237.5", "49423.5", "49423.5.1"])
+    def test_fallback_order_for_sections_outside_the_contents(self):
+        sections = ["44238.5", "313", "49423.5.1", "49423.5", "44238", "1000"]
+        self.assertEqual(build.toc_order([], sections),
+                         ["313", "1000", "44238", "44238.5", "49423.5", "49423.5.1"])
 
 
 if __name__ == "__main__":

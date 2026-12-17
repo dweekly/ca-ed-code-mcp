@@ -12,9 +12,9 @@ Live at `https://ca-ed-code-mcp.david-5bf.workers.dev`.
 
 | URL | What it returns |
 | --- | --- |
-| `/edc/<section>.json` | One section, e.g. `/edc/44000.json` or `/edc/44237.5.json` |
+| `/edc/<section>.json` | One section, e.g. `/edc/44000.json` or `/edc/44238.5.json` |
 | `/edc/toc.json` | Table of contents: every heading with the sections under it |
-| `/edc/index.json` | Every section number, in order |
+| `/edc/index.json` | Every section number, in the Legislature's table-of-contents order |
 | `/meta.json` | Which archive this copy was built from, and when |
 | `/sse` | MCP endpoint with one tool, `fetch_ed_code` |
 
@@ -46,8 +46,12 @@ For an MCP client such as Claude Desktop:
   starts on it.
 - **Some text is not in effect yet.** New law appears in the archive months before its start
   date, and the text it replaces disappears. Compare `effective_date`, `operative_date`,
-  `inoperative_date` and `repeal_date` with today's date. A `null` date means the data states
-  none. The MCP tool does this comparison and prints a status line.
+  `inoperative_date` and `repeal_date` with today's date. The MCP tool does this comparison
+  and prints a status line.
+- **A `null` date is not a promise.** The dates are filled only when the history note states
+  one plain date for the whole section. When `read_history` is true, the note says something
+  the dates do not capture: a condition, a date for one subdivision, a pointer to a prevailing
+  version. 275 of 11,704 versions are marked this way.
 - **The copy can be up to a week old, or older if the refresh job stops.** `source` in every
   file says which archive it came from. The MCP tool warns when the archive is over 21 days old.
 
@@ -67,7 +71,7 @@ A section file looks like this:
       "operative_date": null,
       "inoperative_date": "2027-07-01",
       "repeal_date": "2028-01-01",
-      "conditional": false,
+      "read_history": false,
       "history": "Amended by Stats. 2026, Ch. 619, Sec. 2. (AB 2555) Effective September 27, 2026. Inoperative July 1, 2027, by its own provisions. ...",
       "hierarchy": ["TITLE 1. GENERAL EDUCATION CODE PROVISIONS", "..."],
       "text": "(a) Each school district that has one or more pupils who are English learners ..."
@@ -82,9 +86,9 @@ A section file looks like this:
 }
 ```
 
-`operative_date`, `inoperative_date` and `repeal_date` are read from the history note and are
-filled only when the note states one plain date. `conditional` is true when the note makes the
-version depend on a condition. The note itself is always there to check.
+`effective_date` comes from the archive's own column, or from the history note when the
+column is empty and the note states one. `operative_date`, `inoperative_date` and
+`repeal_date` are read from the history note. The note itself is always there to check.
 
 ## How it works
 
@@ -97,7 +101,7 @@ version depend on a condition. The note itself is always there to check.
    table of contents and `meta.json`, into `cloudflare/public/`. It refuses to write anything
    if it meets markup it does not know, a section with no text, more files than Cloudflare's
    limit, or a sharp fall in the number of sections.
-4. `wrangler deploy` uploads `cloudflare/public/` as static files with the worker in
+4. `npm run deploy` uploads `cloudflare/public/` as static files with the worker in
    `cloudflare/src/`. The worker runs only for `/sse`.
 5. `.github/workflows/refresh.yml` runs steps 2 to 4 every Monday, then runs
    `cloudflare/verify.sh` against the live site.
@@ -136,8 +140,9 @@ The weekly workflow deploys by itself. It needs two repository secrets:
 `CLOUDFLARE_ACCOUNT_ID`. Run it by hand from the Actions tab with **force** ticked to redeploy
 after a code change.
 
-To deploy from a laptop: build as above, then `cd cloudflare && npx wrangler deploy` and
-`./verify.sh`.
+To deploy from a laptop: build as above, then `cd cloudflare && npm run deploy` and
+`./verify.sh`. `npm run deploy` first runs `corpus/check_built.py`, which refuses when
+`public/` does not hold a complete build.
 
 Each request to `/sse` writes one `mcp_request` line to Workers Logs with the caller's
 network, client name, tool and section. Read them in the Cloudflare dashboard or with

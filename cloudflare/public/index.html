@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<!-- An empty icon, so browsers do not request /favicon.ico and run the worker for a 404. -->
+<link rel="icon" href="data:,">
 <title>California Education Code as JSON</title>
 <meta name="description" content="Every section of the California Education Code as plain JSON files, rebuilt weekly from the Legislature's public bulk data.">
 <style>
@@ -27,7 +29,7 @@ California Legislature's public bulk data. No key, no sign-up, no rate limit on 
 <h2>URLs</h2>
 <dl>
   <dt><a href="/edc/44000.json"><code>/edc/&lt;section&gt;.json</code></a></dt>
-  <dd>One section, for example <code>/edc/44000.json</code> or <code>/edc/44237.5.json</code>.</dd>
+  <dd>One section, for example <code>/edc/44000.json</code> or <code>/edc/44238.5.json</code>.</dd>
   <dt><a href="/edc/toc.json"><code>/edc/toc.json</code></a></dt>
   <dd>The table of contents: every title, division, part, chapter and article, with the
   sections under each.</dd>
@@ -45,7 +47,11 @@ California Legislature's public bulk data. No key, no sign-up, no rate limit on 
   <li><strong>Some text is not in effect yet.</strong> After the Legislature passes a bill,
   the new text appears here before its start date. Compare <code>effective_date</code>,
   <code>operative_date</code>, <code>inoperative_date</code> and <code>repeal_date</code>
-  with today's date. A missing date means the data states none.</li>
+  with today's date.</li>
+  <li><strong>An empty date is not a promise.</strong> Dates are filled only when the
+  history note states one plain date for the whole section. When <code>read_history</code>
+  is true, the note says more than the dates do, such as a condition or a date for one
+  subdivision.</li>
   <li><strong>This is an unofficial copy.</strong> Each file links to the official page in
   its <code>url</code> field. This is not legal advice.</li>
 </ul>
@@ -56,7 +62,10 @@ tool, <code>fetch_ed_code</code>, which returns the same text with a status line
 for today's date.</p>
 <pre>{
   "mcpServers": {
-    "ca-ed-code": { "transport": "sse", "url": "<span class="origin">https://this-site</span>/sse" }
+    "ca-ed-code": {
+      "transport": "sse",
+      "url": "<span class="origin">https://this-site</span>/sse"
+    }
   }
 }</pre>
 

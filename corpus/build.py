@@ -78,12 +78,30 @@ MONTHS = [
     "October", "November", "December",
 ]
 _DATE = r"(" + "|".join(MONTHS) + r") (\d{1,2}), (\d{4})"
-# "Operative July 1, 2027", "Section operative July 1, 2017", "Deemed operative ...".
-# The lookbehind keeps "Inoperative" from matching.
-_OPERATIVE = re.compile(r"(?<![A-Za-z])[Oo]perative (?:on )?" + _DATE)
-_INOPERATIVE = re.compile(r"\bInoperative (?:on )?" + _DATE)
-_REPEALED = re.compile(r"\bRepealed as of " + _DATE)
-_CONDITIONAL = re.compile(r"[Cc]onditional|\bonly if\b")
+# A history note is a run of statements separated by two or more spaces, for example
+#   "Amended by Stats. 2026, Ch. 619, Sec. 2.   Effective September 27, 2026.   Inoperative
+#    July 1, 2027, by its own provisions.   Repealed as of January 1, 2028, ..."
+# A date is taken only from a statement that is about the whole section, gives one plain
+# date, and attaches no condition. The optional tail says where the date comes from
+# ("by its own provisions", "pursuant to Section 78084", "by Sec. 9 of Ch. 2").
+_TAIL = r"(?:, (?:by|pursuant to) [^;]*)?\.?$"
+_PLAIN_STATEMENTS = [
+    ("operative_date", re.compile(r"^(?:Section |Deemed )?[Oo]perative (?:on )?" + _DATE + _TAIL)),
+    ("inoperative_date", re.compile(r"^(?:Section )?[Ii]noperative (?:on )?" + _DATE + _TAIL)),
+    ("repeal_date", re.compile(r"^Repealed (?:as of |on )?" + _DATE + _TAIL)),
+]
+# "Effective November 6, 2024." alone, or closing a statement such as "Approved in
+# Proposition 2 at the November 5, 2024, election. Effective November 6, 2024."
+_EFFECTIVE = re.compile(r"(?:^|\. )Effective " + _DATE + r"\.?$")
+# Words that make a dated statement depend on something else.
+_HEDGE = re.compile(r"\b(if|unless|until|only|sooner|later|before|after|contingent|condition\w*)\b",
+                    re.IGNORECASE)
+# A statement that says something about when or whether the version applies.
+_TIMING = re.compile(r"operative|repeal|supersed|suspend|resum|applicable|condition|prevailing",
+                     re.IGNORECASE)
+# Statements that use those words without limiting this version: how the section was
+# enacted, and a pointer to the version that follows it.
+_NOT_TIMING = re.compile(r"^(?:Repealed (?:\(in Sec\. [\d.]+\) )?and added\b|See later operative version\b)")
 
 
 class BuildError(Exception):
@@ -253,6 +271,11 @@ def _table_lines(table) -> list[str]:
     return lines
 
 
+# Anything that still looks like a tag after conversion, whatever its name: "<i>", "</td>",
+# "<caml:Fraction>", "<br/>". No Education Code text contains "<" at all.
+_TAG_SHAPED = re.compile(r"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s[^<>]*)?/?>")
+
+
 def caml_to_text(xml: str) -> str:
     """Convert one section's CAML XML to plain text, one paragraph or table row per block.
 
@@ -274,7 +297,7 @@ def caml_to_text(xml: str) -> str:
     text = "\n\n".join(writer.blocks)
     if not text:
         raise BuildError("section has no text")
-    if re.search(r"</?(p|span|table|tr|td|br|caml:)\b", text) or "&lt;" in text:
+    if _TAG_SHAPED.search(text) or "&lt;" in text:
         raise BuildError("markup survived conversion")
     return text
 
@@ -283,23 +306,53 @@ def caml_to_text(xml: str) -> str:
 # Dates
 # --------------------------------------------------------------------------------------
 
-def _single_date(pattern: re.Pattern, history: str) -> str | None:
-    """The one date `pattern` finds in `history`, as YYYY-MM-DD. None if absent or ambiguous."""
-    found = set()
-    for month, day, year in pattern.findall(history):
-        found.add(datetime.date(int(year), MONTHS.index(month) + 1, int(day)).isoformat())
-    return found.pop() if len(found) == 1 else None
+def _iso(month: str, day: str, year: str) -> str:
+    return datetime.date(int(year), MONTHS.index(month) + 1, int(day)).isoformat()
+
+
+def stated_effective_date(history: str | None) -> str | None:
+    """The effective date a history note states, when it states exactly one.
+
+    Used only where the table's own effective-date column is empty. Wherever both exist in
+    the December 2026 archive (96,022 versions across all codes) they agree.
+    """
+    dates = set()
+    for statement in re.split(r"\s{2,}", (history or "").strip()):
+        match = _EFFECTIVE.search(statement)
+        if match:
+            dates.add(_iso(*match.groups()))
+    return next(iter(dates)) if len(dates) == 1 else None
 
 
 def history_dates(history: str | None) -> dict:
-    """Dates the history note states outright. The note itself is always published too."""
-    history = history or ""
-    return {
-        "operative_date": _single_date(_OPERATIVE, history),
-        "inoperative_date": _single_date(_INOPERATIVE, history),
-        "repeal_date": _single_date(_REPEALED, history),
-        "conditional": bool(_CONDITIONAL.search(history)),
-    }
+    """Read what a history note says about when the version applies.
+
+    Returns operative_date, inoperative_date and repeal_date (YYYY-MM-DD or None) for
+    statements that give one plain date for the whole section, and read_history, which is
+    True when the note says anything else about when or whether the version applies: a
+    condition, a date for only part of the section, a pointer to a prevailing version, or a
+    wording this function does not understand. `history` must still have its original
+    spacing, because statements are separated by runs of spaces.
+    """
+    found: dict[str, set[str]] = {name: set() for name, _ in _PLAIN_STATEMENTS}
+    read_history = False
+    for statement in re.split(r"\s{2,}", (history or "").strip()):
+        if not statement or not _TIMING.search(statement) or _NOT_TIMING.search(statement):
+            continue
+        for name, pattern in _PLAIN_STATEMENTS:
+            match = pattern.match(statement)
+            if match and not _HEDGE.search(statement):
+                found[name].add(_iso(*match.groups()))
+                break
+        else:
+            read_history = True
+    result: dict = {}
+    for name, dates in found.items():
+        # Two different dates of one kind cannot both be right for the whole section.
+        result[name] = next(iter(dates)) if len(dates) == 1 else None
+        read_history = read_history or len(dates) > 1
+    result["read_history"] = read_history
+    return result
 
 
 # --------------------------------------------------------------------------------------
@@ -307,8 +360,24 @@ def history_dates(history: str | None) -> dict:
 # --------------------------------------------------------------------------------------
 
 def section_key(section: str):
-    """Sort key for section numbers such as "313", "44237.5" and "49423.5.1"."""
+    """Rough numeric sort key for section numbers such as "313" and "49423.5.1".
+
+    Only for sections the table of contents does not place. The Legislature's own order is
+    neither this nor decimal order (it has 14002.05 before 14002.1, and 35735.9 before
+    35735.10), so index.json follows the table of contents instead.
+    """
     return tuple(int(part) for part in section.split("."))
+
+
+def toc_order(toc_nodes: list[dict], sections) -> list[str]:
+    """Every section number once, in table-of-contents order, then any the contents omit."""
+    ordered, seen = [], set()
+    for node in toc_nodes:
+        for section in node["sections"]:
+            if section in sections and section not in seen:
+                seen.add(section)
+                ordered.append(section)
+    return ordered + sorted((s for s in sections if s not in seen), key=section_key)
 
 
 def _normalize_section(raw: str) -> str:
@@ -343,6 +412,17 @@ def read_archive_headers(path: str | None) -> dict:
             elif name == "x-archive-url":
                 found["url"] = value
     return found
+
+
+def _files_beside(out_dir: str, slug: str) -> int:
+    """Count files under out_dir that this build neither writes nor replaces."""
+    count = 0
+    for root, directories, files in os.walk(out_dir):
+        if root == out_dir:
+            directories[:] = [d for d in directories if d not in (slug, f".building-{slug}")]
+            files = [name for name in files if name != "meta.json"]
+        count += len(files)
+    return count
 
 
 def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = None,
@@ -416,19 +496,22 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
                 text = caml_to_text(archive.read(lob).decode("utf-8"))
             except BuildError as error:
                 raise BuildError(f"{row_id}: {error}") from error
-            history = _clean_line((row[SEC_HISTORY] or "").replace("\n", " "))
+            raw_history = (row[SEC_HISTORY] or "").replace("\n", "   ")
+            history = _clean_line(raw_history)
             effective = row[SEC_EFFECTIVE]
             if effective is not None:
                 if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", effective):
                     raise BuildError(f"{row_id}: effective date {effective!r} is not a timestamp")
                 effective = effective[:10]
+            else:
+                effective = stated_effective_date(raw_history)
             path = path_of_row.get(row_id)
             if path is None or path not in nodes:
                 versions_without_heading += 1
             version = {
                 "id": row_id,
                 "effective_date": effective,
-                **history_dates(history),
+                **history_dates(raw_history),
                 "history": history,
                 "hierarchy": breadcrumb(path),
                 "text": text,
@@ -437,7 +520,10 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
 
     if not sections:
         raise BuildError(f"no sections found for {code}")
-    file_count = len(sections) + 3  # section files, index.json, toc.json, meta.json
+    # Everything Cloudflare will upload from out_dir: this code's section files, its
+    # index.json and toc.json, meta.json, and whatever else already sits beside them
+    # (the landing page, another code's folder).
+    file_count = len(sections) + 3 + _files_beside(out_dir, slug)
     if file_count > file_limit:
         raise BuildError(f"{file_count} files exceeds the static file limit of {file_limit}")
     if previous_count is not None:
@@ -467,7 +553,8 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
             json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
 
     try:
-        ordered_sections = sorted(sections, key=section_key)
+        toc_nodes = sorted(nodes.values(), key=lambda node: node["sequence"])
+        ordered_sections = toc_order(toc_nodes, sections)
         for section in ordered_sections:
             versions = sorted(sections[section], key=lambda v: (v["effective_date"] or "", v["id"]))
             write(work_dir, f"{section}.json", {
@@ -483,7 +570,6 @@ def build(archive_path: str, out_dir: str, code: str, *, headers: dict | None = 
             "schema": SCHEMA_VERSION, "code": code, "code_name": code_name,
             "sections": ordered_sections, "source": source,
         })
-        toc_nodes = sorted(nodes.values(), key=lambda node: node["sequence"])
         write(work_dir, "toc.json", {
             "schema": SCHEMA_VERSION, "code": code, "code_name": code_name,
             "nodes": [{key: node[key] for key in ("path", "level", "heading", "range", "sections")}

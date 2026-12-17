@@ -33,8 +33,13 @@ that information in the public domain.
 - A section number can have several versions. The archive marks every row active and never
   says which version prevails, so every version is served with its history note.
 - The archive includes text that is not in effect yet. Each version carries its effective date
-  and any operative, inoperative or repeal date stated in its history note, and the MCP tool
-  labels versions whose dates are in the future.
+  and any operative, inoperative or repeal date its history note states plainly, and the MCP
+  tool labels versions whose dates are in the future.
+- History notes also carry conditions, dates for part of a section and pointers to a
+  prevailing version. Those are not turned into dates. The version is marked `read_history`
+  and the MCP tool tells the reader to read the note.
+- Section numbers have no reliable numeric order (14002.05 precedes 14002.1, and 35735.9
+  precedes 35735.10), so `index.json` follows the Legislature's table of contents.
 
 ## Exit checks
 
@@ -46,6 +51,7 @@ python3 -m unittest discover -s corpus -v          # build logic, including refu
 corpus/fetch.sh /tmp/pubinfo                        # downloads the current archive
 python3 corpus/build.py /tmp/pubinfo/pubinfo.zip cloudflare/public --code EDC \
   --headers /tmp/pubinfo/pubinfo.headers
+python3 corpus/check_built.py cloudflare/public    # the guard `npm run deploy` runs first
 (cd cloudflare && npx wrangler dev --local)         # then, in another shell:
 cloudflare/verify.sh http://localhost:8787          # static files and the MCP tool
 cloudflare/verify.sh                                # the same checks against the live site

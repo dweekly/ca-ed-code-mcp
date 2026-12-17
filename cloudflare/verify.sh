@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Check a running copy of the service end to end. Exits non-zero if any check fails.
 #
-# Usage: cloudflare/verify.sh [BASE_URL] [EXPECTED_ETAG]
-#   BASE_URL       default https://ca-ed-code-mcp.david-5bf.workers.dev
-#                  (use http://localhost:8787 against `wrangler dev`)
-#   EXPECTED_ETAG  if given, /meta.json must report this archive ETag
+# Usage: cloudflare/verify.sh [BASE_URL] [EXPECTED_ETAG] [EXPECTED_BUILT_AT]
+#   BASE_URL           default https://ca-ed-code-mcp.david-5bf.workers.dev
+#                      (use http://localhost:8787 against `wrangler dev`)
+#   EXPECTED_ETAG      if given, /meta.json must report this archive ETag
+#   EXPECTED_BUILT_AT  if given, /meta.json must report this built_at. After a deploy this
+#                      is what shows the new files are the ones being served, since a
+#                      redeploy of an unchanged archive keeps the same ETag.
 set -u
 
 BASE="${1:-https://ca-ed-code-mcp.david-5bf.workers.dev}"
 EXPECTED_ETAG="${2:-}"
+EXPECTED_BUILT_AT="${3:-}"
 failures=0
 
 pass() { echo "ok    $1"; }
@@ -35,11 +39,16 @@ if [ "${sections:-0}" -gt 10000 ]; then pass "meta.json reports $sections sectio
 if [ -n "$EXPECTED_ETAG" ]; then
   check "meta.json archive ETag" "$(json "$tmp/meta.json" 'd["source"]["archive_etag"]')" "$EXPECTED_ETAG"
 fi
+if [ -n "$EXPECTED_BUILT_AT" ]; then
+  check "meta.json built_at" "$(json "$tmp/meta.json" 'd["built_at"]')" "$EXPECTED_BUILT_AT"
+fi
 
 check "section 44000 status" "$(curl -sS -m 30 -o "$tmp/44000.json" -w '%{http_code}' "$BASE/edc/44000.json")" 200
 check "section 44000 number" "$(json "$tmp/44000.json" 'd["section"]')" 44000
 check "section 44000 has text" "$(json "$tmp/44000.json" 'len(d["versions"][0]["text"]) > 20')" True
 check "section 44000 has a history note" "$(json "$tmp/44000.json" 'len(d["versions"][0]["history"]) > 5')" True
+check "section 44000 carries the date fields" "$(json "$tmp/44000.json" 'sorted(k for k in d["versions"][0] if k.endswith("_date") or k == "read_history")')" "['effective_date', 'inoperative_date', 'operative_date', 'read_history', 'repeal_date']"
+check "a section number with a decimal is served" "$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$BASE/edc/44238.5.json")" 200
 
 check "index.json status" "$(curl -sS -m 30 -o "$tmp/index.json" -w '%{http_code}' "$BASE/edc/index.json")" 200
 check "index.json matches meta.json" "$(json "$tmp/index.json" 'len(d["sections"])')" "$sections"

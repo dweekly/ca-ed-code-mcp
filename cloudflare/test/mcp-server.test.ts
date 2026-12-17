@@ -11,13 +11,13 @@ const SECTION_313 = {
   versions: [
     {
       id: 'EDC313.20266192', effective_date: '2026-09-27', operative_date: null,
-      inoperative_date: '2027-07-01', repeal_date: '2028-01-01', conditional: false,
+      inoperative_date: '2027-07-01', repeal_date: '2028-01-01', read_history: false,
       history: 'Amended by Stats. 2026, Ch. 619, Sec. 2.', hierarchy: ['TITLE 1. GENERAL'],
       text: 'Old rule.'
     },
     {
       id: 'EDC313.20266193', effective_date: '2026-09-27', operative_date: '2027-07-01',
-      inoperative_date: null, repeal_date: null, conditional: false,
+      inoperative_date: null, repeal_date: null, read_history: false,
       history: 'Repealed (in Sec. 2) and added by Stats. 2026, Ch. 619, Sec. 3.',
       hierarchy: ['TITLE 1. GENERAL'], text: 'New rule.'
     }
@@ -72,6 +72,8 @@ describe('fetch_ed_code', () => {
     expect(response.result.section).toBe('313');
     expect(response.result.versions).toBe(2);
     expect(response.result.url).toBe(SECTION_313.url);
+    expect(response.result.archiveLastModified).toBe('Mon, 14 Dec 2026 05:22:27 GMT');
+    expect(response.result.fetchedAt).toBe('2026-12-14T05:22:27.000Z');
     expect(mcp.lastLookup).toEqual({ found: true, versions: 2 });
   });
 

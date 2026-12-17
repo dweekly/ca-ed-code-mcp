@@ -17,7 +17,7 @@ function version(overrides: Partial<SectionVersion> = {}): SectionVersion {
     operative_date: null,
     inoperative_date: null,
     repeal_date: null,
-    conditional: false,
+    read_history: false,
     history: 'Amended by Stats. 2019, Ch. 1, Sec. 1.',
     hierarchy: ['TITLE 1. GENERAL', 'CHAPTER 3. English Learners'],
     text: 'The rule.',
@@ -46,8 +46,8 @@ const DEC_17 = new Date('2026-12-17T20:00:00Z');
 
 describe('normalizeSection', () => {
   it('accepts the ways people write a section number', () => {
-    expect(normalizeSection('44237.5')).toBe('44237.5');
-    expect(normalizeSection(' 44237.5. ')).toBe('44237.5');
+    expect(normalizeSection('44238.5')).toBe('44238.5');
+    expect(normalizeSection(' 44238.5. ')).toBe('44238.5');
     expect(normalizeSection('§ 313')).toBe('313');
     expect(normalizeSection('Section 49423.5.1')).toBe('49423.5.1');
     expect(normalizeSection(15278)).toBe('15278');
@@ -110,9 +110,10 @@ describe('versionStatus', () => {
     ]);
   });
 
-  it('points at the history note for conditional versions', () => {
-    expect(versionStatus(version({ conditional: true }), '2026-12-17')).toEqual([
-      'Depends on a condition described in its history note.'
+  it('points at the history note when it says more than the dates', () => {
+    expect(versionStatus(version({ read_history: true }), '2026-12-17')).toEqual([
+      'Its history note says more about when or whether it applies than these dates show. ' +
+        'Read the note.'
     ]);
   });
 });

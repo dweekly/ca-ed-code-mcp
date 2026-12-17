@@ -30,9 +30,13 @@ Shortcuts taken at prototype stage.
 - `CACHE` and `RATE_LIMIT`, two Workers KV namespaces the old design used, still exist in the
   Cloudflare account and are no longer bound to anything.
 - `operative_date`, `inoperative_date` and `repeal_date` come from pattern matching on the
-  history note. The Education Code's notes use 134 distinct wordings about effect, operation
-  and repeal. The patterns read the ones that state a plain date; conditional ones are only
-  flagged.
+  history note. In the December 2026 archive the patterns read 29 wordings that state one
+  plain date and set `read_history` on the other 98 that speak about operation, repeal or
+  conditions. A new plain wording would be marked `read_history` until a pattern is added,
+  and a note that limits a version without using any of the words the build looks for
+  would not be marked at all.
+- `fetchedAt` in the MCP tool's result is kept for callers of the earlier scraper and holds
+  the archive's rebuild time. Remove it when the MCP transport is reworked.
 - Tables are flattened to one line per row with ` | ` between cells. Spanning cells lose
   their alignment.
 - `npm run lint` has no ESLint configuration to run against.
